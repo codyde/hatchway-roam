@@ -1,0 +1,938 @@
+// A real local hub for tests: an HTTP server with the handful of /api routes this plugin uses, a WebSocket tunnel that
+// dials real local ports, and in-memory boxes whose `exec` runs for real on this machine in a temporary home folder.
+// Switches and counters let tests make the hub fail the ways the real one can (an offline runner, limits, creates that
+// answer late or drop their answer).
+//
+// Used by the other agents' tests too, so its interface stays small: `fakeHub()` gives `url`, `token`, `config` (a
+// hub.json for `hubClient`), `faults`, `counts`, `boxes`, `home`, `tunnels()` and `close()`.
+
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Duplex } from "node:stream";
+
+/** Failure switches; change them while the server runs. */
+export type FakeFaults = {
+	/** Box operations answer 503 runner_offline. */
+	offline: boolean;
+	/** Each new create answers 202 {"pending":true} this many times before it makes the box. */
+	createPending: number;
+	/** The next create makes its box and then drops the connection without answering. */
+	createDrops: number;
+	/** How long a create takes before it answers. */
+	createDelayMs: number;
+	/** How many requests still answer 429. */
+	limit: number;
+	/** DELETE with trash=1 answers 409 trash_unsupported (the box stays). */
+	trashUnsupported: boolean;
+};
+
+/** Request and operation counters, live. */
+export type FakeCounts = {
+	requests: number;
+	creates: number;
+	gets: number;
+	execs: number;
+	naps: number;
+	starts: number;
+	resumes: number;
+	removes: number;
+	tunnelsOpened: number;
+	tunnelsClosed: number;
+	tunnelsRefused: number;
+};
+
+export type FakeBox = {
+	readonly id: string;
+	readonly name: string;
+	/** The box's HOME folder on this machine; exec and the pi-env daemon see it as `~`. */
+	readonly home: string;
+	state: "running" | "suspended" | "stopped" | "error";
+	readonly vcpus: number;
+	readonly memMib: number;
+	readonly runner: string;
+};
+
+export type FakeHubOptions = {
+	/** Folder for box homes and hub.json; a new temporary folder by default, removed on close. */
+	readonly root?: string;
+	/** Bearer token the server accepts; "test-token" by default. */
+	readonly token?: string;
+	/** Extra environment merged into every exec (PATH overrides work here). */
+	readonly execEnv?: Record<string, string>;
+};
+
+export type FakeHub = {
+	readonly url: string;
+	readonly token: string;
+	/** Path of a hub.json signed in to this hub, for `hubClient({ config })`. */
+	readonly config: string;
+	readonly faults: FakeFaults;
+	readonly counts: FakeCounts;
+	/** Extra environment merged into every exec; assign entries to change them. */
+	readonly execEnv: Record<string, string>;
+	readonly boxes: ReadonlyMap<string, FakeBox>;
+	/** A box's home folder, by id or name. */
+	home(box: string): string | undefined;
+	/** Tunnels open right now. */
+	tunnels(): number;
+	close(): Promise<void>;
+};
+
+const RUNNER = "test-runner";
+const MAX_TUNNEL_FRAME = 4 * 1024 * 1024;
+const DEFAULT_MAX_OUTPUT = 64 * 1024;
+/** The port door.ts asks for in a sandbox; each fake box gets a free local port mapped in its place. */
+const DOOR_PORT = 47600;
+const claimedPorts = new Set<number>();
+
+async function freeLoopbackPort(): Promise<number> {
+	for (let attempt = 0; attempt < 100; attempt += 1) {
+		const server = createTcpServer();
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+		const port = (server.address() as AddressInfo).port;
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+		if (!claimedPorts.has(port)) {
+			claimedPorts.add(port);
+			return port;
+		}
+	}
+	throw new Error("fake hub: no free loopback port for a door");
+}
+
+type Idempotent =
+	| { readonly state: "pending"; left: number; readonly hash: string }
+	| { readonly state: "inflight"; readonly hash: string }
+	| { readonly state: "done"; readonly hash: string; readonly status: number; readonly body: string };
+
+type Tunnel = {
+	readonly box: string;
+	readonly client: Socket;
+	readonly target: Socket;
+	closed: boolean;
+	halfClosed: boolean;
+	pending: Buffer;
+	fragments: Buffer[];
+	fragmentBytes: number;
+	fragmentOpcode: number | undefined;
+};
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Starts a fake hub on a random local port. */
+export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
+	const ownRoot = options.root === undefined;
+	const root = options.root ?? mkdtempSync(join(tmpdir(), "hatchway-fake-"));
+	mkdirSync(root, { recursive: true });
+	const token = options.token ?? "test-token";
+	const boxes = new Map<string, FakeBox>();
+	const doorPorts = new Map<string, number>();
+	const idempotent = new Map<string, Idempotent>();
+	const openTunnels = new Set<Tunnel>();
+	const children = new Set<() => void>();
+	const faults: FakeFaults = {
+		offline: false,
+		createPending: 0,
+		createDrops: 0,
+		createDelayMs: 0,
+		limit: 0,
+		trashUnsupported: false,
+	};
+	const counts: FakeCounts = {
+		requests: 0,
+		creates: 0,
+		gets: 0,
+		execs: 0,
+		naps: 0,
+		starts: 0,
+		resumes: 0,
+		removes: 0,
+		tunnelsOpened: 0,
+		tunnelsClosed: 0,
+		tunnelsRefused: 0,
+	};
+	const execEnv: Record<string, string> = { ...(options.execEnv ?? {}) };
+	let nextBox = 0;
+
+	const findBox = (ref: string): FakeBox | undefined => {
+		const byId = boxes.get(ref);
+		if (byId !== undefined) return byId;
+		for (const box of boxes.values()) if (box.name === ref) return box;
+		return undefined;
+	};
+
+	const boxJson = (box: FakeBox) => ({
+		id: box.id,
+		name: box.name,
+		display_name: box.name,
+		state: box.state,
+		vcpus: box.vcpus,
+		mem_mib: box.memMib,
+		ephemeral: false,
+		runner: box.runner,
+		runner_name: box.name,
+		runner_offline_since: null,
+		unavailable: false,
+		trash: true,
+		provider: "hatchway",
+	});
+
+	const sendJson = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
+		const text = JSON.stringify(body);
+		res.writeHead(status, {
+			"content-type": "application/json",
+			"content-length": Buffer.byteLength(text),
+			...headers,
+		});
+		res.end(text);
+	};
+
+	const apiError = (
+		res: ServerResponse,
+		status: number,
+		error: string,
+		code?: string,
+		extra: Record<string, unknown> = {},
+		headers: Record<string, string> = {},
+	) => sendJson(res, status, { error, ...(code === undefined ? {} : { code }), ...extra }, headers);
+
+	const offlineError = (res: ServerResponse, ref: string) =>
+		apiError(
+			res,
+			503,
+			`box "${ref}" is on runner "${RUNNER}", which is offline`,
+			"runner_offline",
+			{
+				runner: RUNNER,
+				offline_since: 1,
+			},
+			{ "retry-after": "30" },
+		);
+
+	const notFound = (res: ServerResponse, ref: string) =>
+		apiError(res, 404, `no such box: ${ref}`, "box_not_found", { box: ref });
+
+	const readBody = async (req: IncomingMessage): Promise<Buffer> => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+		return Buffer.concat(chunks);
+	};
+
+	const createBox = (body: Record<string, unknown>): FakeBox => {
+		nextBox += 1;
+		const id = `bx-${nextBox}`;
+		const name = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : `sandbox-${nextBox}`;
+		const home = join(root, "boxes", id);
+		mkdirSync(home, { recursive: true });
+		const box: FakeBox = {
+			id,
+			name,
+			home,
+			state: "running",
+			vcpus: typeof body.vcpus === "number" ? body.vcpus : 2,
+			memMib: typeof body.mem_mib === "number" ? body.mem_mib : 4096,
+			runner: RUNNER,
+		};
+		boxes.set(id, box);
+		counts.creates += 1;
+		return box;
+	};
+
+	const writeAnswer = (res: ServerResponse, status: number, body: string) => {
+		res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+		res.end(body);
+	};
+
+	const handleCreate = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		const raw = await readBody(req);
+		const keyHeader = req.headers["idempotency-key"];
+		const key = Array.isArray(keyHeader) ? keyHeader[0] : keyHeader;
+		const hash = createHash("sha256").update(raw).digest("hex");
+		let parsed: Record<string, unknown> = {};
+		if (raw.length > 0) {
+			try {
+				const value = JSON.parse(raw.toString("utf8")) as unknown;
+				if (typeof value === "object" && value !== null) parsed = value as Record<string, unknown>;
+			} catch {
+				apiError(res, 400, "invalid JSON body");
+				return;
+			}
+		}
+		if (faults.offline) {
+			apiError(
+				res,
+				503,
+				`runner "${RUNNER}" is offline`,
+				"runner_offline",
+				{ runner: RUNNER, offline_since: 1 },
+				{ "retry-after": "30" },
+			);
+			return;
+		}
+		const finish = async () => {
+			if (faults.createDelayMs > 0) await sleep(faults.createDelayMs);
+			const box = createBox(parsed);
+			return { status: 201, body: JSON.stringify(boxJson(box)) };
+		};
+		if (key === undefined || key === "") {
+			const answer = await finish();
+			writeAnswer(res, answer.status, answer.body);
+			return;
+		}
+		let entry = idempotent.get(key);
+		if (entry !== undefined && entry.hash !== hash) {
+			apiError(res, 422, "idempotency key reused with a different request", "idempotency_mismatch");
+			return;
+		}
+		if (entry === undefined) {
+			entry = { state: "pending", left: faults.createPending, hash };
+			idempotent.set(key, entry);
+		}
+		if (entry.state === "done") {
+			writeAnswer(res, entry.status, entry.body);
+			return;
+		}
+		if (entry.state === "inflight") {
+			sendJson(res, 202, { pending: true }, { "retry-after": "2" });
+			return;
+		}
+		if (entry.left > 0) {
+			entry.left -= 1;
+			sendJson(res, 202, { pending: true }, { "retry-after": "2" });
+			return;
+		}
+		idempotent.set(key, { state: "inflight", hash });
+		const answer = await finish();
+		idempotent.set(key, { ...answer, state: "done", hash });
+		if (faults.createDrops > 0) {
+			faults.createDrops -= 1;
+			req.socket.destroy();
+			return;
+		}
+		writeAnswer(res, answer.status, answer.body);
+	};
+
+	const handleExec = async (box: FakeBox, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		const raw = await readBody(req);
+		let body: {
+			command?: string | string[];
+			stdin_b64?: string;
+			timeout_ms?: number;
+			cwd?: string;
+			env?: Record<string, string>;
+			max_output_bytes?: number;
+		};
+		try {
+			body = JSON.parse(raw.toString("utf8")) as typeof body;
+		} catch {
+			apiError(res, 400, "invalid JSON body");
+			return;
+		}
+		if (box.state === "suspended" || box.state === "stopped") box.state = "running";
+		counts.execs += 1;
+		const command = body.command;
+		if (
+			command === undefined ||
+			(typeof command === "string" && command.trim() === "") ||
+			(Array.isArray(command) && command.length === 0)
+		) {
+			apiError(res, 400, "empty command");
+			return;
+		}
+		const mapRoot = (text: string) =>
+			text.replace(/(^|[^A-Za-z0-9_.-])\/root(?=$|[^A-Za-z0-9_.-])/g, (_all, pre: string) => pre + box.home);
+		let shellCommand = typeof command === "string" ? mapRoot(command) : undefined;
+		if (shellCommand?.includes(`--port ${DOOR_PORT}`)) {
+			let doorPort = doorPorts.get(box.id);
+			if (doorPort === undefined) {
+				doorPort = await freeLoopbackPort();
+				doorPorts.set(box.id, doorPort);
+			}
+			shellCommand = shellCommand.split(`--port ${DOOR_PORT}`).join(`--port ${doorPort}`);
+		}
+		const program = typeof command === "string" ? "/bin/sh" : command[0];
+		const args = typeof command === "string" ? ["-c", shellCommand ?? mapRoot(command)] : command.slice(1);
+		const cwd = body.cwd === undefined ? box.home : mapRoot(body.cwd);
+		const env: Record<string, string> = {};
+		for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value;
+		Object.assign(env, execEnv, body.env ?? {}, { HOME: box.home });
+		const stdin = body.stdin_b64 === undefined ? Buffer.alloc(0) : Buffer.from(body.stdin_b64, "base64");
+		const timeoutMs = body.timeout_ms ?? 120_000;
+		const maxOutput = Math.min(body.max_output_bytes ?? DEFAULT_MAX_OUTPUT, 1024 * 1024);
+		const started = Date.now();
+		const result = await new Promise<{
+			exit_code: number | null;
+			signal: number | null;
+			timed_out: boolean;
+			stdout: string;
+			stderr: string;
+			stdout_bytes: number;
+			stderr_bytes: number;
+			stdout_truncated: boolean;
+			stderr_truncated: boolean;
+		}>((resolve) => {
+			const child = spawn(program, args, {
+				cwd,
+				env,
+				stdio: ["pipe", "pipe", "pipe"],
+				detached: process.platform !== "win32",
+			});
+			let stdout: Buffer = Buffer.alloc(0);
+			let stderr: Buffer = Buffer.alloc(0);
+			let stdoutBytes = 0;
+			let stderrBytes = 0;
+			let timedOut = false;
+			let done = false;
+			const kill = () => killTree(child.pid);
+			const timer = setTimeout(() => {
+				timedOut = true;
+				kill();
+			}, timeoutMs);
+			const keep = (current: Buffer, chunk: Buffer): Buffer => Buffer.concat([current, chunk]).subarray(-maxOutput);
+			child.stdout.on("data", (chunk: Buffer) => {
+				stdoutBytes += chunk.length;
+				stdout = keep(stdout, chunk);
+			});
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderrBytes += chunk.length;
+				stderr = keep(stderr, chunk);
+			});
+			const cleanup = () => {
+				clearTimeout(timer);
+				children.delete(kill);
+			};
+			children.add(kill);
+			child.on("error", (error: Error) => {
+				if (done) return;
+				done = true;
+				cleanup();
+				stderr = keep(stderr, Buffer.from(error.message));
+				resolve({
+					exit_code: null,
+					signal: null,
+					timed_out: timedOut,
+					stdout: "",
+					stderr: stderr.toString("utf8"),
+					stdout_bytes: 0,
+					stderr_bytes: stderrBytes,
+					stdout_truncated: false,
+					stderr_truncated: false,
+				});
+			});
+			child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+				if (done) return;
+				done = true;
+				cleanup();
+				resolve({
+					exit_code: signal === null ? code : null,
+					signal: signal === null ? null : sigNumber(signal),
+					timed_out: timedOut,
+					stdout: stdout.toString("utf8"),
+					stderr: stderr.toString("utf8"),
+					stdout_bytes: stdoutBytes,
+					stderr_bytes: stderrBytes,
+					stdout_truncated: stdoutBytes > maxOutput,
+					stderr_truncated: stderrBytes > maxOutput,
+				});
+			});
+			child.stdin.on("error", () => {});
+			child.stdin.end(stdin);
+		});
+		if (res.destroyed) return;
+		sendJson(res, 200, { ...result, duration_ms: Date.now() - started });
+	};
+
+	const server: Server = createServer((req, res) => {
+		void handleHttp(req, res).catch((error: unknown) => {
+			if (!res.headersSent) apiError(res, 500, error instanceof Error ? error.message : String(error));
+			else res.destroy();
+		});
+	});
+
+	const handleHttp = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		counts.requests += 1;
+		const url = new URL(req.url ?? "/", "http://127.0.0.1");
+		const header = req.headers.authorization;
+		if (header !== `Bearer ${token}`) {
+			apiError(res, 401, "not signed in");
+			return;
+		}
+		if (faults.limit > 0) {
+			faults.limit -= 1;
+			sendJson(res, 429, { error: "too many requests" }, { "retry-after": "1" });
+			return;
+		}
+		const parts = url.pathname
+			.split("/")
+			.filter(Boolean)
+			.map((part) => decodeURIComponent(part));
+		if (req.method === "GET" && url.pathname === "/api/me") {
+			sendJson(res, 200, {
+				user: { id: 1, login: "cody", name: "Cody" },
+				role: "owner",
+				auth: "token",
+				features: {},
+			});
+			return;
+		}
+		if (parts[0] !== "api" || parts[1] !== "boxes") {
+			apiError(res, 404, "not found");
+			return;
+		}
+		if (parts.length === 2 && req.method === "GET") {
+			sendJson(res, 200, [...boxes.values()].map(boxJson));
+			return;
+		}
+		if (parts.length === 2 && req.method === "POST") {
+			await handleCreate(req, res);
+			return;
+		}
+		const ref = parts[2];
+		if (ref === undefined) {
+			apiError(res, 404, "not found");
+			return;
+		}
+		const box = findBox(ref);
+		if (box === undefined) {
+			notFound(res, ref);
+			return;
+		}
+		if (faults.offline) {
+			offlineError(res, ref);
+			return;
+		}
+		if (parts.length === 3 && req.method === "GET") {
+			counts.gets += 1;
+			sendJson(res, 200, boxJson(box));
+			return;
+		}
+		if (parts.length === 3 && req.method === "DELETE") {
+			const force = url.searchParams.get("force") === "true";
+			const trashText = url.searchParams.get("trash");
+			const trash = trashText === "1" || trashText === "true" || trashText === "yes";
+			if (trash && faults.trashUnsupported) {
+				apiError(
+					res,
+					409,
+					"this box can't be kept after deleting it; delete it permanently instead",
+					"trash_unsupported",
+				);
+				return;
+			}
+			if (!force && !trash) {
+				apiError(res, 409, "deleting a box needs force=true or trash=1");
+				return;
+			}
+			boxes.delete(box.id);
+			for (const tunnel of [...openTunnels]) if (tunnel.box === box.id) closeTunnel(tunnel, 1000, "box removed");
+			counts.removes += 1;
+			sendJson(res, 200, { ok: true });
+			return;
+		}
+		if (parts.length === 4 && req.method === "POST") {
+			const action = parts[3];
+			if (action === "exec") {
+				await handleExec(box, req, res);
+				return;
+			}
+			if (action === "nap") {
+				counts.naps += 1;
+				box.state = "suspended";
+				sendJson(res, 200, boxJson(box));
+				return;
+			}
+			if (action === "start") {
+				counts.starts += 1;
+				box.state = "running";
+				sendJson(res, 200, boxJson(box));
+				return;
+			}
+			if (action === "resume") {
+				counts.resumes += 1;
+				box.state = "running";
+				sendJson(res, 200, boxJson(box));
+				return;
+			}
+		}
+		apiError(res, 404, "not found");
+	};
+
+	const statusText = (status: number): string => {
+		switch (status) {
+			case 400:
+				return "Bad Request";
+			case 401:
+				return "Unauthorized";
+			case 404:
+				return "Not Found";
+			case 409:
+				return "Conflict";
+			case 422:
+				return "Unprocessable Entity";
+			case 429:
+				return "Too Many Requests";
+			case 502:
+				return "Bad Gateway";
+			case 503:
+				return "Service Unavailable";
+			default:
+				return "Error";
+		}
+	};
+
+	const rejectUpgrade = (socket: Duplex, status: number, message: string) => {
+		const body = JSON.stringify({ error: message });
+		socket.end(
+			`HTTP/1.1 ${status} ${statusText(status)}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`,
+		);
+	};
+
+	const closePayload = (code: number, reason: string): Buffer => {
+		const text = Buffer.from(reason, "utf8");
+		const out = Buffer.alloc(2 + text.length);
+		out.writeUInt16BE(code, 0);
+		text.copy(out, 2);
+		return out;
+	};
+
+	const sendFrame = (socket: Socket, opcode: number, payload: Buffer): boolean => {
+		if (socket.destroyed) return false;
+		let header: Buffer;
+		if (payload.length < 126) {
+			header = Buffer.from([0x80 | opcode, payload.length]);
+		} else if (payload.length < 65536) {
+			header = Buffer.alloc(4);
+			header[0] = 0x80 | opcode;
+			header[1] = 126;
+			header.writeUInt16BE(payload.length, 2);
+		} else {
+			header = Buffer.alloc(10);
+			header[0] = 0x80 | opcode;
+			header[1] = 127;
+			header.writeBigUInt64BE(BigInt(payload.length), 2);
+		}
+		return socket.write(Buffer.concat([header, payload]));
+	};
+
+	const finishTunnel = (tunnel: Tunnel) => {
+		if (tunnel.closed) return;
+		tunnel.closed = true;
+		openTunnels.delete(tunnel);
+		counts.tunnelsClosed += 1;
+		tunnel.target.destroy();
+		if (!tunnel.client.destroyed) {
+			tunnel.client.end();
+			const timer = setTimeout(() => tunnel.client.destroy(), 100);
+			timer.unref();
+		}
+	};
+
+	const closeTunnel = (tunnel: Tunnel, code: number, reason: string) => {
+		if (tunnel.closed) return;
+		sendFrame(tunnel.client, 0x8, closePayload(code, reason));
+		finishTunnel(tunnel);
+	};
+
+	const deliver = (tunnel: Tunnel, payload: Buffer) => {
+		if (tunnel.closed) return;
+		if (payload.length === 0) {
+			if (!tunnel.halfClosed) {
+				tunnel.halfClosed = true;
+				tunnel.target.end();
+			}
+			return;
+		}
+		if (tunnel.halfClosed) {
+			finishTunnel(tunnel);
+			return;
+		}
+		if (!tunnel.target.write(payload)) tunnel.client.pause();
+	};
+
+	const receiveClient = (tunnel: Tunnel, chunk: Buffer) => {
+		if (tunnel.closed) return;
+		const combined = tunnel.pending.length === 0 ? chunk : Buffer.concat([tunnel.pending, chunk]);
+		let offset = 0;
+		while (!tunnel.closed && combined.length - offset >= 2) {
+			const first = combined[offset];
+			const second = combined[offset + 1];
+			const fin = (first & 0x80) !== 0;
+			const opcode = first & 0x0f;
+			const masked = (second & 0x80) !== 0;
+			let length = second & 0x7f;
+			let header = 2;
+			if (length === 126) {
+				if (combined.length - offset < 4) break;
+				length = combined.readUInt16BE(offset + 2);
+				header = 4;
+			} else if (length === 127) {
+				if (combined.length - offset < 10) break;
+				const big = combined.readBigUInt64BE(offset + 2);
+				if (big > BigInt(MAX_TUNNEL_FRAME)) {
+					closeTunnel(tunnel, 1009, "too big");
+					break;
+				}
+				length = Number(big);
+				header = 10;
+			}
+			if (length > MAX_TUNNEL_FRAME) {
+				closeTunnel(tunnel, 1009, "too big");
+				break;
+			}
+			if (!masked) {
+				closeTunnel(tunnel, 1002, "unmasked");
+				break;
+			}
+			if (combined.length - offset < header + 4 + length) break;
+			const key = combined.subarray(offset + header, offset + header + 4);
+			const payload = Buffer.alloc(length);
+			for (let i = 0; i < length; i += 1) payload[i] = combined[offset + header + 4 + i] ^ key[i % 4];
+			offset += header + 4 + length;
+			if (opcode === 0x8) {
+				sendFrame(tunnel.client, 0x8, closePayload(1000, ""));
+				finishTunnel(tunnel);
+				break;
+			}
+			if (opcode === 0x9) {
+				sendFrame(tunnel.client, 0xa, payload);
+				continue;
+			}
+			if (opcode === 0xa) continue;
+			if (opcode === 0x0) {
+				if (tunnel.fragmentOpcode === undefined) {
+					closeTunnel(tunnel, 1002, "bad continuation");
+					break;
+				}
+				tunnel.fragments.push(payload);
+				tunnel.fragmentBytes += payload.length;
+				if (tunnel.fragmentBytes > MAX_TUNNEL_FRAME) {
+					closeTunnel(tunnel, 1009, "too big");
+					break;
+				}
+				if (fin) {
+					const whole = Buffer.concat(tunnel.fragments);
+					tunnel.fragments = [];
+					tunnel.fragmentBytes = 0;
+					tunnel.fragmentOpcode = undefined;
+					deliver(tunnel, whole);
+				}
+				continue;
+			}
+			if (opcode === 0x1 || opcode === 0x2) {
+				if (!fin) {
+					tunnel.fragmentOpcode = opcode;
+					tunnel.fragments = [payload];
+					tunnel.fragmentBytes = payload.length;
+					continue;
+				}
+				deliver(tunnel, payload);
+				continue;
+			}
+			closeTunnel(tunnel, 1002, "unknown opcode");
+			break;
+		}
+		tunnel.pending = tunnel.closed || offset >= combined.length ? Buffer.alloc(0) : combined.subarray(offset);
+	};
+
+	const wireTunnel = (tunnel: Tunnel, head: Buffer) => {
+		const { client, target } = tunnel;
+		if (head.length > 0) receiveClient(tunnel, head);
+		client.on("data", (chunk: Buffer) => receiveClient(tunnel, chunk));
+		client.on("error", () => finishTunnel(tunnel));
+		client.on("close", () => finishTunnel(tunnel));
+		target.on("data", (chunk: Buffer) => {
+			if (tunnel.closed) return;
+			if (!sendFrame(client, 0x2, chunk)) target.pause();
+		});
+		client.on("drain", () => {
+			if (!tunnel.closed) target.resume();
+		});
+		target.on("drain", () => {
+			if (!tunnel.closed) client.resume();
+		});
+		target.on("end", () => {
+			if (tunnel.closed) return;
+			sendFrame(client, 0x8, closePayload(1000, "target closed"));
+			finishTunnel(tunnel);
+		});
+		target.on("error", () => finishTunnel(tunnel));
+		target.on("close", () => finishTunnel(tunnel));
+	};
+
+	const handleUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+		const client = socket as Socket;
+		try {
+			const url = new URL(req.url ?? "/", "http://127.0.0.1");
+			if (url.pathname !== "/ws/tunnel") {
+				rejectUpgrade(client, 404, "not found");
+				return;
+			}
+			if (req.headers.authorization !== `Bearer ${token}`) {
+				rejectUpgrade(client, 401, "not signed in");
+				return;
+			}
+			const key = req.headers["sec-websocket-key"];
+			if (typeof key !== "string") {
+				rejectUpgrade(client, 400, "not a websocket");
+				return;
+			}
+			const ref = url.searchParams.get("box") ?? "";
+			const requestedPort = Number(url.searchParams.get("port") ?? "");
+			const box = findBox(ref);
+			if (box === undefined) {
+				rejectUpgrade(client, 404, `no such box: ${ref}`);
+				return;
+			}
+			if (faults.offline) {
+				counts.tunnelsRefused += 1;
+				rejectUpgrade(client, 503, `box "${ref}" is on runner "${RUNNER}", which is offline`);
+				return;
+			}
+			if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535) {
+				rejectUpgrade(client, 400, "bad port");
+				return;
+			}
+			const port =
+				requestedPort === DOOR_PORT && doorPorts.has(box.id) ? (doorPorts.get(box.id) as number) : requestedPort;
+			const target = connect({ host: "127.0.0.1", port });
+			let accepted = false;
+			target.once("connect", () => {
+				accepted = true;
+				const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+				client.write(
+					`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+				);
+				client.setNoDelay(true);
+				target.setNoDelay(true);
+				const tunnel: Tunnel = {
+					box: box.id,
+					client,
+					target,
+					closed: false,
+					halfClosed: false,
+					pending: Buffer.alloc(0),
+					fragments: [],
+					fragmentBytes: 0,
+					fragmentOpcode: undefined,
+				};
+				openTunnels.add(tunnel);
+				counts.tunnelsOpened += 1;
+				wireTunnel(tunnel, head);
+			});
+			target.once("error", () => {
+				if (!accepted) {
+					counts.tunnelsRefused += 1;
+					rejectUpgrade(client, 502, "the port didn't accept the connection");
+				}
+			});
+		} catch {
+			client.destroy();
+		}
+	};
+
+	server.on("upgrade", handleUpgrade);
+
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => resolve());
+	});
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("fake hub: no port");
+	const url = `http://127.0.0.1:${address.port}`;
+	const config = join(root, "hub.json");
+	writeFileSync(config, JSON.stringify({ url, token, hubs: { [url]: token } }), { mode: 0o600 });
+
+	return {
+		url,
+		token,
+		config,
+		faults,
+		counts,
+		execEnv,
+		boxes,
+		home: (box: string) => findBox(box)?.home,
+		tunnels: () => openTunnels.size,
+		close: async () => {
+			for (const kill of [...children]) kill();
+			for (const tunnel of [...openTunnels]) finishTunnel(tunnel);
+			server.closeAllConnections();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			// Best effort: a door started inside a box's home folder is a real background process.
+			const pids: number[] = [];
+			for (const box of boxes.values()) {
+				try {
+					const pid = Number(readFileSync(join(box.home, ".hatchway-door", "door.pid"), "utf8").trim());
+					if (Number.isInteger(pid) && pid > 0) pids.push(pid);
+				} catch {
+					// No door was started in this box.
+				}
+			}
+			for (const pid of pids) {
+				try {
+					process.kill(pid, "SIGTERM");
+				} catch {
+					// Already gone.
+				}
+			}
+			if (pids.length > 0) {
+				for (let i = 0; i < 20; i += 1) {
+					await sleep(25);
+					if (pids.every((pid) => !alive(pid))) break;
+				}
+				for (const pid of pids) {
+					try {
+						process.kill(pid, "SIGKILL");
+					} catch {
+						// Already gone.
+					}
+				}
+			}
+			if (ownRoot) {
+				try {
+					rmSync(root, { recursive: true, force: true });
+				} catch {
+					// The OS cleans tmp later.
+				}
+			}
+		},
+	};
+}
+
+function alive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function sigNumber(signal: NodeJS.Signals): number {
+	const table: Record<string, number> = {
+		SIGHUP: 1,
+		SIGINT: 2,
+		SIGQUIT: 3,
+		SIGKILL: 9,
+		SIGSEGV: 11,
+		SIGPIPE: 13,
+		SIGTERM: 15,
+	};
+	return table[signal] ?? 0;
+}
+
+function killTree(pid: number | undefined): void {
+	if (pid === undefined) return;
+	try {
+		process.kill(process.platform === "win32" ? pid : -pid, "SIGKILL");
+	} catch {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// Already gone.
+		}
+	}
+}

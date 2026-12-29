@@ -19,7 +19,7 @@ export type TunnelEvents = { data(chunk: Uint8Array): void; end(reason: string):
 export type Hub = {
 	/** The login the token is of; `null` when signed out. */
 	account(context: Context): Promise<string | null>;
-	create(options: { readonly name: string }, context: Context): Promise<Box>;
+	create(options: { readonly name: string; readonly key: string }, context: Context): Promise<Box>;
 	/** `undefined`: the hub has no such sandbox. Never wakes it. */
 	get(box: string, context: Context): Promise<Box | undefined>;
 	nap(box: string, context: Context): Promise<void>;
