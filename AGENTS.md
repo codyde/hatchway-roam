@@ -6,7 +6,10 @@
 - Brand source, read only: `/tmp/hw/brand/kit`. Hatchway Desktop's theme for reference: `/tmp/hw/desktop/src/theme.rs`.
 - An earlier plugin existed. It is archived. Do not open or copy it.
 - `look/palettes.ts` is the contract between stylesheets and code. Do not change it without telling the main agent.
-- Every CSS rule sits below one of its attributes on `:root`, so Pi Roam's own look is untouched when the theme is `original` or the plugin is off.
+- `sandboxes/`: read `sandboxes/docs/design.md` first. `contract.ts` and `hub.ts` are its contracts: change them only when the design can't work without it, and say so in your report.
+- **Never contact a real Hatchway hub.** No requests to hatchway.run, no `hatchway` command, no reading of `~/.config/hatchway`. Tests use the fake hub in `sandboxes/test/`. The main agent runs the live tests.
+- The hub's source, read only: `/tmp/hw/rungate/crates/vmhub/src` (`api.rs`, `exec.rs`, `tunnel.rs`, `trash.rs`); Hatchway Desktop's client: `/tmp/hw/desktop/src/hub`.
+- In `look/`, every CSS rule sits below one of its attributes on `:root`, so Pi Roam's own look is untouched when the theme is `original` or the plugin is off.
 - Style Pi Roam only through its `--semantic-*` tokens and stable `data-*` hooks. Never target hashed class names. A missing hook must degrade to nothing, not break a screen.
 - Never install, apply, restart or configure plugins in the running Pi. Never touch other projects. Do not commit; the main agent does.
 - The brand kit's fonts are private. This repository stays private.

@@ -10,7 +10,8 @@
 	"type": "module",
 	"chord": {
 		"plugins": [
-			"look"
+			"look",
+			"sandboxes"
 		]
 	},
 	"engines": {
@@ -31,7 +32,7 @@
 		"build:theme": "node look/build/theme.ts",
 		"format": "biome check --write .",
 		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
-		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"look/test/*.test.ts\"",
-		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"look/test/*.test.tsx\""
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"look/test/*.test.ts\" \"sandboxes/test/*.test.ts\"",
+		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"look/test/*.test.tsx\" \"sandboxes/test/*.test.tsx\""
 	}
 }
