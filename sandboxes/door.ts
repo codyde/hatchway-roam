@@ -3,8 +3,6 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { pluginFile } from "@earendil-works/chord/plugins";
 import { awaitWithContext, BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { PiEnvDaemons, Transport, TransportEvents } from "@earendil-works/pi-roam/v1/server";
 import type { Box, Hub, Tunnel } from "./hub.ts";
@@ -38,6 +36,8 @@ const SYSTEMS: readonly SandboxSystem[] = [
 export type DoorOptions = {
 	readonly hub: Hub;
 	readonly daemons: PiEnvDaemons;
+	/** The text of door/door.py: the facet reads it with `pluginFile`, which only a plugin's build knows. */
+	readonly script: () => string;
 	/** The port door.py listens on in a sandbox; 47600 unless a test gives another. */
 	readonly port?: number;
 };
@@ -62,14 +62,7 @@ export function doorOf(options: DoorOptions): Door {
 	const helperBytes = new Map<string, Buffer>();
 
 	const doorScript = (): string => {
-		if (scriptText.value !== undefined) return scriptText.value;
-		let path: string;
-		try {
-			path = pluginFile("door/door.py");
-		} catch {
-			path = fileURLToPath(new URL("./door/door.py", import.meta.url));
-		}
-		scriptText.value = readFileSync(path, "utf8");
+		scriptText.value ??= options.script();
 		return scriptText.value;
 	};
 
