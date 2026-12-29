@@ -2,9 +2,10 @@
 // on a Sandbox (its own) or on New sandbox (before the box exists). A composer part of the `below` slot, where it draws
 // nothing: it marks the composer's field (`data-hatchway-sandbox`) for `frame.css` to draw the border, glow and corner
 // marks over, and draws the tab (the cube and "sandbox · <name>") inside the field, absolutely placed, so neither
-// adds any layout. Nothing on a start screen: no public hook says where a session not yet made will work.
+// adds any layout. On a start screen no hook says where the session will work, so the sentence over the field, which
+// does, is read (`useSaidLocation`).
 
-import type { SessionId, ThingId } from "@earendil-works/pi-roam/v1";
+import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { createPortal, useMessages, useTargetNames } from "@earendil-works/pi-roam/v1/web";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
@@ -14,15 +15,48 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { NewSandbox, Sandbox } from "./contract.ts";
 import { SandboxIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
+import { useNewSandbox } from "./start-switch.tsx";
+import { useForNew } from "./use-for-new.ts";
 
 /** No machine to ask about (none picked yet, or no session): an empty ask. */
 const NONE: readonly ThingId[] = [];
 
 /** The composer part: inside a session, its shown conversation's frame when that works on a sandbox. */
 export function SandboxFramePart({ where }: ComposerButtonProps) {
-	// The start screen's composer has no session: its chosen location is the coding app's own state, told to no plugin.
-	if (where.session === undefined) return null;
+	if (where.session === undefined) return <StartFrame workspace={where.workspace} />;
 	return <ConversationFrame conversation={where.conversation} session={where.session} />;
+}
+
+/**
+ * The start screen's frame: while its sentence names New sandbox, or shows the place's own default (its Change folder
+ * beside it, the location unsaid) and that default is New sandbox. A folder picked for this one session shows neither.
+ */
+function StartFrame({ workspace }: { readonly workspace: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const sandbox = useNewSandbox(workspace);
+	const { on } = useForNew(workspace, sandbox?.id);
+	const said = useSaidLocation(sandbox?.name);
+	if (sandbox === undefined || !(said === "sandbox" || (said === "default" && on))) return null;
+	return <FrameMark label={t("frameLabel", sandbox.name)} />;
+}
+
+/** What the start screen's sentence says of where the session works: `name`'s machine, the place's default, or other. */
+function useSaidLocation(name: string | undefined): "sandbox" | "default" | "other" {
+	const [said, setSaid] = useState<"sandbox" | "default" | "other">("other");
+	useLayoutEffect(() => {
+		const sentence = document.querySelector("[data-coding-start-places]");
+		if (sentence === null || name === undefined) return;
+		const read = () => {
+			const words = sentence.querySelector("[data-coding-start-scratch]")?.textContent ?? "";
+			if (words.endsWith(name)) setSaid("sandbox");
+			else setSaid(sentence.querySelector("[data-coding-start-change-folder]") === null ? "other" : "default");
+		};
+		read();
+		const observer = new MutationObserver(read);
+		observer.observe(sentence, { childList: true, characterData: true, subtree: true });
+		return () => observer.disconnect();
+	}, [name]);
+	return said;
 }
 
 /** Marks the composer's field with the sandbox frame while `session`'s conversation works on one. */

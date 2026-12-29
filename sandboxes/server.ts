@@ -9,6 +9,7 @@ import { pluginFile } from "@earendil-works/chord/plugins";
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { piEnvDaemons } from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
+import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { doorOf } from "./door.ts";
 import type { Hub } from "./hub.ts";
@@ -16,6 +17,7 @@ import { hubClient } from "./hub-client.ts";
 import { newSandboxConnector, serveNewSandbox } from "./new-sandbox.ts";
 import { SandboxService } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
+import { BeforeSandbox } from "./preferences.ts";
 import { sandboxConnector, serveSandbox } from "./sandbox.ts";
 import { serveService } from "./service.ts";
 import { serveSessionSandbox } from "./session-sandbox.ts";
@@ -35,6 +37,7 @@ function hubForServer(): Hub {
 }
 
 export default defineFacet((host, self) => {
+	self.contribute(Preferences, [BeforeSandbox]);
 	const hub = hubForServer();
 	const door = doorOf({
 		hub,

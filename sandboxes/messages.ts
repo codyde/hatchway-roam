@@ -45,6 +45,10 @@ export const messages = sandboxesPlugin.messages({
 		deleteSandboxAct: "Delete",
 		site: "Your sandboxes at hatchway.run",
 
+		// The start screen's switch.
+		switchOn: "Sessions you start here get their own sandbox",
+		switchOff: "Start in a new Hatchway sandbox",
+
 		// The sandbox frame around a session's message box.
 		frameLabel: (name: string) => `sandbox · ${name}`,
 	},

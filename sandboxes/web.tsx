@@ -12,6 +12,7 @@ import { messages } from "./messages.ts";
 import { NEW_SANDBOX_READ, NewSandboxSettings } from "./new-sandbox-settings.tsx";
 import { sandboxesPlugin } from "./plugin.ts";
 import { SANDBOX_READ, SandboxSettings } from "./sandbox-settings.tsx";
+import { StartSwitchPart } from "./start-switch.tsx";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, NewSandbox, {
@@ -28,6 +29,7 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		settings: { component: SandboxSettings, read: SANDBOX_READ },
 	});
+	composerPart(self, { slot: "controls", part: sandboxesPlugin.id("start-switch"), component: StartSwitchPart });
 	composerPart(self, { slot: "below", part: sandboxesPlugin.id("sandbox-frame"), component: SandboxFramePart });
 	self.contribute(Translations, messages.translations);
 });

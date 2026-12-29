@@ -11,7 +11,8 @@
  */
 
 /* The field: the page's face, so the words stand on a clean ground; the tint inside, the tinted border, a soft glow outside, and a faint light along its inside edge. */
-[data-composer-field][data-hatchway-sandbox] {
+/* `:root` three times: a look's own rules for the start screen's field must not win over the frame. */
+:root:root:root [data-composer-field][data-hatchway-sandbox] {
 	border-color: color-mix(in srgb, var(--semantic-color-border-information) 55%, transparent);
 	background: var(--semantic-color-background-canvas);
 	box-shadow:
@@ -139,4 +140,9 @@
 		opacity: 0;
 		translate: 0 -3px;
 	}
+}
+
+/* The start screen's switch: quiet while off, so its colour says it is on. */
+[data-hatchway-sandbox-switch="off"] {
+	color: var(--semantic-color-text-secondary);
 }
