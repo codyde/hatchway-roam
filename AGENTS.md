@@ -15,3 +15,4 @@
 - Never install, apply, restart or configure plugins in the running Pi. Never touch other projects. Do not commit; the main agent does.
 - The brand kit's fonts are private. This repository stays private.
 - Comments say why, briefly. Text people read is plain and short, in sentence case.
+- **Work only in `~/projects/hatchway-roam-dev` (branch `main`).** `~/projects/hatchway-roam` (branch `installed`) is what the user's Pi runs: never edit it.
