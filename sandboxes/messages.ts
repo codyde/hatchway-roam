@@ -32,7 +32,7 @@ export const messages = sandboxesPlugin.messages({
 		stateUnknown: "Can't reach Hatchway",
 		sandboxSize: "Size",
 		sandboxSizeValue: (vcpus: number, memMib: number) =>
-			`${vcpus} vCPU${vcpus === 1 ? "" : "s"} · ${memMib} MiB memory`,
+			`${vcpus} vCPU${vcpus === 1 ? "" : "s"} · ${memMib % 1024 === 0 ? `${memMib / 1024} GB` : `${memMib} MB`} memory`,
 		sandboxRunner: "Runner",
 		sandboxRunnerOffline: (runner: string) => `${runner} · offline`,
 		nap: "Nap",
