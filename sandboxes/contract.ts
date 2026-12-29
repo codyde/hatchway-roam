@@ -1,5 +1,5 @@
-// The plugin's kinds: `NewSandbox`, the machine a session is started on to get a sandbox of its own, and `Sandbox`, that
-// sandbox, a machine living in its session. See docs/design.md. Data only: every facet imports it.
+// The plugin's kinds: `NewSandbox` and `NewRailwaySandbox`, the machines a session is started on to get a sandbox of its own; `Sandbox`, that
+// sandbox, a machine living in its session; and `ConnectedMachine`, one of the account's own computers. See docs/design.md. Data only: every facet imports it.
 
 import {
 	bool,
@@ -32,6 +32,40 @@ export const NewSandbox = sandboxesPlugin.thing("new", {
 });
 export type NewSandboxId = IdOf<typeof NewSandbox>;
 export const NewSandboxId = str<NewSandboxId>();
+
+/**
+ * As `NewSandbox`, for a sandbox in the person's own Railway workspace. `account` is the Railway account linked at the
+ * hub (`null`: none, or signed out of Hatchway).
+ */
+export const NewRailwaySandbox = sandboxesPlugin.thing("new-railway", {
+	implements: Machine,
+	version: 1,
+	seed: { name: "Railway sandbox", input: {} },
+	input: obj({}),
+	state: { account: union([str(), nul()]) },
+	ticks: {},
+});
+export type NewRailwaySandboxId = IdOf<typeof NewRailwaySandbox>;
+export const NewRailwaySandboxId = str<NewRailwaySandboxId>();
+
+/** Where a new sandbox is made. */
+export const Provider = oneOf("hatchway", "railway");
+export type Provider = Static<typeof Provider>;
+
+/**
+ * One of the account's connected computers (`hatchway add`), reached through the hub. Made by this plugin's sync only, in
+ * Global, keyed by the hub's id; it goes when the computer is disconnected at Hatchway. Sessions work on the computer
+ * itself: nothing is made for them and nothing naps.
+ */
+export const ConnectedMachine = sandboxesPlugin.thing("machine", {
+	implements: Machine,
+	version: 1,
+	input: obj({ machine: str({ min: 1, max: 100 }) }),
+	state: { platform: str(), version: str(), online: bool() },
+	ticks: {},
+});
+export type ConnectedMachineId = IdOf<typeof ConnectedMachine>;
+export const ConnectedMachineId = str<ConnectedMachineId>();
 
 /** How a sandbox stands at the hub: `gone` once deleted there, `unknown` while the hub can't be asked. */
 export const BoxState = oneOf("running", "napping", "stopped", "starting", "gone", "unknown");
