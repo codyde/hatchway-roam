@@ -5,9 +5,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import type { Context } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { PiEnvDaemons, Transport, TransportEvents } from "@earendil-works/pi-roam/v1/server";
-import type { Hub, Tunnel } from "./hub.ts";
+import type { Box, Hub, Tunnel } from "./hub.ts";
 import { HubError } from "./hub-client.ts";
 
 /** Where door.py listens in a sandbox. */
@@ -16,6 +16,8 @@ export const DOOR_PORT = 47600;
 const DOOR_DIR = "$HOME/.hatchway-door";
 const FIRST_DATA_TIMEOUT_MS = 15_000;
 const PUT_TIMEOUT_MS = 60_000;
+const JOB_TIMEOUT_MS = 90_000;
+const GONE_MESSAGE = "This session's sandbox was deleted at Hatchway.";
 const MARKER = /^HW_([A-Z_]+)=(.*)$/;
 const HEREDOC_END = "HW_DOOR_PY_7f3a9c";
 
@@ -54,6 +56,7 @@ export function doorOf(options: DoorOptions): Door {
 	const secrets = new Map<string, { readonly value: string; readonly name: string }>();
 	const prepared = new Set<string>();
 	const preparing = new Map<string, Promise<void>>();
+	const waking = new Map<string, Promise<void>>();
 	const scriptText: { value?: string } = {};
 	const hashes = new Map<string, string>();
 	const helperBytes = new Map<string, Buffer>();
@@ -265,18 +268,48 @@ export function doorOf(options: DoorOptions): Door {
 		}
 	};
 
-	const prepare = (box: string, context: Context): Promise<void> => {
-		const running = preparing.get(box);
+	const shared = <T>(
+		jobs: Map<string, Promise<T>>,
+		box: string,
+		start: (context: Context) => Promise<T>,
+		slowMessage: string,
+	): Promise<T> => {
+		const running = jobs.get(box);
 		if (running !== undefined) return running;
-		const job = runPrepare(box, context)
-			.then(() => {
-				prepared.add(box);
+		const jobContext = withAbortSignal(AbortSignal.timeout(JOB_TIMEOUT_MS), BACKGROUND_CONTEXT);
+		const job = start(jobContext)
+			.catch((error: unknown) => {
+				if (jobContext.abortSignal?.aborted) throw new Error(slowMessage);
+				throw error;
 			})
 			.finally(() => {
-				if (preparing.get(box) === job) preparing.delete(box);
+				if (jobs.get(box) === job) jobs.delete(box);
 			});
-		preparing.set(box, job);
+		void job.catch(() => {});
+		jobs.set(box, job);
 		return job;
+	};
+
+	const prepare = async (box: string, context: Context): Promise<void> => {
+		await awaitWithContext(
+			shared(
+				preparing,
+				box,
+				(jobContext) =>
+					runPrepare(box, jobContext).then(() => {
+						prepared.add(box);
+					}),
+				"Setting up the sandbox took too long.",
+			),
+			context,
+		);
+	};
+
+	const wakeBox = async (box: string, context: Context): Promise<void> => {
+		await awaitWithContext(
+			shared(waking, box, (jobContext) => hub.wake(box, jobContext), "Waking the sandbox took too long."),
+			context,
+		);
 	};
 
 	const openOnce = async (
@@ -432,6 +465,22 @@ export function doorOf(options: DoorOptions): Door {
 	return {
 		prepare,
 		async open(box, token, events, context) {
+			let found: Box | undefined;
+			let deleted = false;
+			try {
+				found = await hub.get(box, context);
+				deleted = found === undefined;
+			} catch (error) {
+				if (context.abortSignal?.aborted) throw abortReason(context.abortSignal);
+				if (error instanceof HubError && (error.kind === "offline" || error.kind === "signed-out")) throw error;
+				// A passing failure of the check leaves the stream to open as it always did.
+				found = undefined;
+			}
+			if (deleted) throw new HubError("not-found", GONE_MESSAGE);
+			if (found !== undefined && (found.facts.state === "stopped" || found.facts.state === "starting")) {
+				await wakeBox(box, context);
+				await prepare(box, context);
+			}
 			if (!prepared.has(box)) await prepare(box, context);
 			let retried = false;
 			while (true) {

@@ -22,7 +22,7 @@ import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, type Context, withAbortSignal, withCancel } from "@earendil-works/pi-roam/v1";
 import {
 	attachTerminal,
 	Connection,
@@ -31,9 +31,11 @@ import {
 	openTerminal,
 	piEnvDaemons,
 	RemoteExecutionEnv,
+	type Transport,
 } from "@earendil-works/pi-roam/v1/server";
 import { doorOf } from "../door.ts";
-import { hubClient } from "../hub-client.ts";
+import type { Hub } from "../hub.ts";
+import { HubError, hubClient } from "../hub-client.ts";
 import { type FakeHub, fakeHub } from "./fake-hub.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -154,6 +156,21 @@ function readPid(dir: string): number | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function makeGate(): { readonly promise: Promise<void>; release(): void } {
+	let release!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	return {
+		promise,
+		release: () => release(),
+	};
+}
+
+function noEvents() {
+	return { data() {}, log() {}, end() {} };
 }
 
 function fakeHelper(): Buffer {
@@ -494,6 +511,236 @@ test("two boxes in one fake hub each get their own door on the default port", as
 		);
 	} finally {
 		for (const connection of connections) await connection.close().catch(() => {});
+		await fake.close();
+	}
+});
+
+test("a stopped box is woken and prepared before the stream, without waiting on a hanging tunnel", async () => {
+	const fake = await fakeHub();
+	fake.execEnv.HATCHWAY_DOOR_BIND = "127.0.0.1";
+	const connections: Connection[] = [];
+	try {
+		const hub = hubClient({ config: fake.config });
+		const door = doorOf({ hub, daemons: piEnvDaemons(), port: await freePort() });
+		const box = await hub.create({ name: "cold", key: "k-cold" }, ctx);
+		const home = fake.home(box.id);
+		assert.ok(home !== undefined);
+		const openConnection = (): Connection => {
+			const connection = new Connection({
+				transport: (token, events, signal) => door.open(box.id, token, events, withAbortSignal(signal, ctx)),
+			});
+			connections.push(connection);
+			return connection;
+		};
+		const first = openConnection();
+		await first.info();
+		await first.close();
+		const record = fake.boxes.get(box.id);
+		assert.ok(record !== undefined);
+		if (record !== undefined) record.state = "stopped";
+		const pid = readPid(join(home, ".hatchway-door"));
+		assert.ok(pid !== undefined);
+		if (pid !== undefined) killPid(pid);
+		if (pid !== undefined) await waitUntil(() => !alive(pid), "the door stopped with the box");
+		const second = openConnection();
+		const info = await second.info();
+		assert.equal(info.protocol, 1);
+		assert.equal(fake.counts.starts, 1);
+		assert.equal(fake.counts.resumes, 0);
+		assert.equal((await hub.get(box.id, ctx))?.facts.state, "running");
+		await second.close();
+	} finally {
+		for (const connection of connections) await connection.close().catch(() => {});
+		await fake.close();
+	}
+});
+
+test("a napping box is left to the tunnel without a wake", async () => {
+	const fake = await fakeHub();
+	fake.execEnv.HATCHWAY_DOOR_BIND = "127.0.0.1";
+	const connections: Connection[] = [];
+	try {
+		const hub = hubClient({ config: fake.config });
+		const door = doorOf({ hub, daemons: piEnvDaemons(), port: await freePort() });
+		const box = await hub.create({ name: "nap", key: "k-nap" }, ctx);
+		const openConnection = (): Connection => {
+			const connection = new Connection({
+				transport: (token, events, signal) => door.open(box.id, token, events, withAbortSignal(signal, ctx)),
+			});
+			connections.push(connection);
+			return connection;
+		};
+		const first = openConnection();
+		await first.info();
+		await first.close();
+		const record = fake.boxes.get(box.id);
+		assert.ok(record !== undefined);
+		if (record !== undefined) record.state = "suspended";
+		const second = openConnection();
+		const info = await second.info();
+		assert.equal(info.protocol, 1);
+		assert.equal(fake.counts.resumes, 0);
+		assert.equal(fake.counts.starts, 0);
+		await second.close();
+	} finally {
+		for (const connection of connections) await connection.close().catch(() => {});
+		await fake.close();
+	}
+});
+
+test("a deleted box fails with the gone message and an offline hub with offline, without preparing or tunneling", async () => {
+	const fake = await fakeHub();
+	try {
+		const hub = hubClient({ config: fake.config });
+		const door = doorOf({ hub, daemons: piEnvDaemons(), port: await freePort() });
+		const gone = await hub.create({ name: "gone", key: "k-gone" }, ctx);
+		await hub.remove(gone.id, ctx);
+		const execs = fake.counts.execs;
+		const tunnels = fake.counts.tunnelsOpened;
+		await assert.rejects(door.open(gone.id, "ab".repeat(16), noEvents(), ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "not-found");
+			assert.equal(error.message, "This session's sandbox was deleted at Hatchway.");
+			return true;
+		});
+		assert.equal(fake.counts.execs, execs);
+		assert.equal(fake.counts.tunnelsOpened, tunnels);
+		const offlineBox = await hub.create({ name: "offline", key: "k-offline" }, ctx);
+		fake.faults.offline = true;
+		await assert.rejects(door.open(offlineBox.id, "ab".repeat(16), noEvents(), ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "offline");
+			return true;
+		});
+		assert.equal(fake.counts.execs, execs);
+		assert.equal(fake.counts.tunnelsOpened, tunnels);
+	} finally {
+		await fake.close();
+	}
+});
+
+test("a passing failure of the check goes on as before", async () => {
+	const fake = await fakeHub();
+	fake.execEnv.HATCHWAY_DOOR_BIND = "127.0.0.1";
+	const connections: Connection[] = [];
+	try {
+		const hub = hubClient({ config: fake.config });
+		let failures = 1;
+		const flaky: Hub = {
+			...hub,
+			async get(box, context) {
+				if (failures > 0) {
+					failures -= 1;
+					throw new HubError("unreachable", "A passing blip.");
+				}
+				return hub.get(box, context);
+			},
+		};
+		const door = doorOf({ hub: flaky, daemons: piEnvDaemons(), port: await freePort() });
+		const box = await hub.create({ name: "flaky", key: "k-flaky" }, ctx);
+		const connection = new Connection({
+			transport: (token, events, signal) => door.open(box.id, token, events, withAbortSignal(signal, ctx)),
+		});
+		connections.push(connection);
+		const info = await connection.info();
+		assert.equal(info.protocol, 1);
+		assert.equal(failures, 0);
+		assert.equal(fake.counts.execs, 1);
+	} finally {
+		for (const connection of connections) await connection.close().catch(() => {});
+		await fake.close();
+	}
+});
+
+test("a shared prepare keeps running under its own context when one caller leaves", async () => {
+	const fake = await fakeHub();
+	fake.execEnv.HATCHWAY_DOOR_BIND = "127.0.0.1";
+	const gate = makeGate();
+	let execs = 0;
+	let execContext: Context | undefined;
+	try {
+		const hub = hubClient({ config: fake.config });
+		const box = await hub.create({ name: "shared-prep", key: "k-shared-prep" }, ctx);
+		const slow: Hub = {
+			...hub,
+			async exec(b, command, stdin, context) {
+				execs += 1;
+				execContext = context;
+				await gate.promise;
+				return hub.exec(b, command, stdin, context);
+			},
+		};
+		const door = doorOf({ hub: slow, daemons: piEnvDaemons(), port: await freePort() });
+		const first = withCancel(ctx);
+		const waiting = door.prepare(box.id, first.context);
+		waiting.catch(() => {});
+		await waitUntil(() => execs === 1, "the shared prepare started");
+		assert.equal(execContext?.abortSignal?.aborted, false);
+		first.cancel();
+		await assert.rejects(waiting);
+		assert.equal(execContext?.abortSignal?.aborted, false);
+		const second = door.prepare(box.id, ctx);
+		second.catch(() => {});
+		gate.release();
+		await second;
+		assert.equal(execs, 1);
+		assert.equal(fake.counts.execs, 1);
+	} finally {
+		gate.release();
+		await fake.close();
+	}
+});
+
+test("a shared wake keeps running under its own context when one caller leaves", async () => {
+	const fake = await fakeHub();
+	fake.execEnv.HATCHWAY_DOOR_BIND = "127.0.0.1";
+	const gate = makeGate();
+	let wakes = 0;
+	let wakeContext: Context | undefined;
+	let transport: Transport | undefined;
+	try {
+		const hub = hubClient({ config: fake.config });
+		const box = await hub.create({ name: "shared-wake", key: "k-shared-wake" }, ctx);
+		const record = fake.boxes.get(box.id);
+		assert.ok(record !== undefined);
+		if (record !== undefined) record.state = "stopped";
+		const slow: Hub = {
+			...hub,
+			async wake(b, context) {
+				wakes += 1;
+				wakeContext = context;
+				await gate.promise;
+				return hub.wake(b, context);
+			},
+		};
+		const door = doorOf({ hub: slow, daemons: piEnvDaemons(), port: await freePort() });
+		const first = withCancel(ctx);
+		const token = "cd".repeat(16);
+		const waiting = door.open(box.id, token, noEvents(), first.context);
+		waiting.catch(() => {});
+		await waitUntil(() => wakes === 1, "the shared wake started");
+		assert.equal(wakeContext?.abortSignal?.aborted, false);
+		first.cancel();
+		await assert.rejects(waiting);
+		assert.equal(wakeContext?.abortSignal?.aborted, false);
+		const second = door.open(box.id, token, noEvents(), ctx);
+		second.catch(() => {});
+		gate.release();
+		transport = await second;
+		assert.equal(wakes, 1);
+		assert.equal(fake.counts.starts, 1);
+		assert.equal(fake.counts.resumes, 0);
+		await transport.close();
+		transport = undefined;
+	} finally {
+		gate.release();
+		if (transport !== undefined) {
+			try {
+				await transport.close();
+			} catch {
+				// Closing is best effort in cleanup.
+			}
+		}
 		await fake.close();
 	}
 });

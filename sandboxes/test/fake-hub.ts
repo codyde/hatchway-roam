@@ -4,7 +4,8 @@
 // answer late or drop their answer).
 //
 // Used by the other agents' tests too, so its interface stays small: `fakeHub()` gives `url`, `token`, `config` (a
-// hub.json for `hubClient`), `faults`, `counts`, `boxes`, `home`, `tunnels()` and `close()`.
+// hub.json for `hubClient`), `faults`, `counts`, `boxes`, `home`, `tunnels()` and `close()`. A box whose state is set to
+// `stopped` hangs tunnel requests until it is started again, as a cold-stopped box does.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -133,6 +134,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const doorPorts = new Map<string, number>();
 	const idempotent = new Map<string, Idempotent>();
 	const openTunnels = new Set<Tunnel>();
+	const hanging = new Set<Socket>();
 	const children = new Set<() => void>();
 	const faults: FakeFaults = {
 		offline: false,
@@ -792,6 +794,12 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				rejectUpgrade(client, 503, `box "${ref}" is on runner "${RUNNER}", which is offline`);
 				return;
 			}
+			if (box.state === "stopped") {
+				hanging.add(client);
+				client.on("close", () => hanging.delete(client));
+				client.on("error", () => hanging.delete(client));
+				return;
+			}
 			if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535) {
 				rejectUpgrade(client, 400, "bad port");
 				return;
@@ -859,6 +867,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		close: async () => {
 			for (const kill of [...children]) kill();
 			for (const tunnel of [...openTunnels]) finishTunnel(tunnel);
+			for (const socket of [...hanging]) socket.destroy();
+			hanging.clear();
 			server.closeAllConnections();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 			// Best effort: a door started inside a box's home folder is a real background process.
