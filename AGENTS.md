@@ -1,6 +1,6 @@
 # Working on Hatchway for Pi Roam
 
-- Shell setup, once per command: `. /tmp/hw/env.sh` (Node 26). Tabs, not spaces. `npm run format`, `npm run check`, `npm test`, `npm run test:page`.
+- **Run everything through `dev/limit <seconds> <command>`** (Node 26, ends a hung run): `dev/limit 60 npx tsc -p .`, `dev/limit 180 npm test`. Give the bash tool a `timeout` too, always. A run that hits its limit is a finding: read why, never raise the limit and wait. An agent once sat on one hung page test for five hours. Tabs, not spaces. `npm run format`, `npm run check`, `npm test`, `npm run test:page`.
 - Pi Roam's source and docs: `/Users/codydearkland/Library/Application Support/Pi/runtime/5d384d0639b4986f419b418bb3c35e82244a4240e8e81b5ee20ff7b8df262ec0/pi-roam/node_modules/@earendil-works/pi-roam` (`docs/`, `plugins/`, `src/api/`). Quote the path: it has spaces. Read the real API before using it; never guess a signature.
 - Design tokens Pi Roam draws with: `/Users/codydearkland/Library/Application Support/Pi/runtime/5d384d0639b4986f419b418bb3c35e82244a4240e8e81b5ee20ff7b8df262ec0/pi-roam/node_modules/@earendil-works/design-tokens/dist/pi/tokens.css`.
 - Brand source, read only: `/tmp/hw/brand/kit`. Hatchway Desktop's theme for reference: `/tmp/hw/desktop/src/theme.rs`.
@@ -15,4 +15,4 @@
 - Never install, apply, restart or configure plugins in the running Pi. Never touch other projects. Do not commit; the main agent does.
 - The brand kit's fonts are private. This repository stays private.
 - Comments say why, briefly. Text people read is plain and short, in sentence case.
-- **Work only in `~/projects/hatchway-roam-dev` (branch `main`).** `~/projects/hatchway-roam` (branch `installed`) is what the user's Pi runs: never edit it.
+- **Work only in the folder your task names.** `~/projects/hatchway-roam` (branch `installed`) is what the user's Pi runs: never edit it.
