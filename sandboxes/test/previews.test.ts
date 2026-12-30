@@ -9,6 +9,7 @@ import http, { createServer, type IncomingMessage, type Server, type ServerRespo
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, Request, type SessionId } from "@earendil-works/pi-roam/v1";
+import { Http } from "@earendil-works/pi-roam/v1/server";
 import { ForwardCarriers } from "@earendil-works/pi-roam/v1/server/ports";
 import { Sandbox } from "../contract.ts";
 import { ForwardStore } from "../forward-store.ts";
@@ -272,8 +273,14 @@ it("opens a private preview, carries HTTP both ways (no cookie, no Pi headers), 
 		assert.equal(echoed.xffHost, null);
 		assert.equal(echoed.realIp, null);
 
-		const posted = await ask(proxyPort, "/post", { method: "POST", body: "a=1&b=2" });
-		assert.equal(JSON.parse(posted.body.toString("utf8")).body, "a=1&b=2");
+		const posted = await ask(proxyPort, "/post", {
+			method: "POST",
+			headers: { cookie: "pi_session=secret", origin: "https://evil.example" },
+			body: "a=1&b=2",
+		});
+		const echoedPost = JSON.parse(posted.body.toString("utf8"));
+		assert.equal(echoedPost.body, "a=1&b=2");
+		assert.equal(echoedPost.cookie, null, "a cross-site post carries no Pi cookie to the app");
 		const chunked = await ask(proxyPort, "/chunked", {
 			method: "POST",
 			headers: { "transfer-encoding": "chunked" },
@@ -288,8 +295,18 @@ it("opens a private preview, carries HTTP both ways (no cookie, no Pi headers), 
 		assert.equal(listed.status.kind, "ready");
 		assert.equal(listed.forwards.length, 1);
 		assert.equal(listed.forwards[0]?.url, forward.url);
+		// The Pi page's CSP allows framing only this proxy's address.
+		const router = (await running.server.host.registry(Http, context)).value;
+		const frameSources = router.csp.get("frame-src") ?? [];
+		assert.ok(
+			frameSources.includes(`http://127.0.0.1:${proxyPort}`),
+			`frame-src has the proxy: ${frameSources.join(",")}`,
+		);
+		assert.ok(!frameSources.some((source) => source.includes("hatchway.run")));
 
 		await (await carrier()).close(thing as never, `p${app.port}` as never, context);
+		const after = (await running.server.host.registry(Http, context)).value;
+		assert.equal(after.csp.get("frame-src")?.includes(`http://127.0.0.1:${proxyPort}`) ?? false, false);
 		assert.equal((await (await carrier()).read(thing as never, context)).forwards.length, 0);
 		await assert.rejects(ask(proxyPort, "/"));
 		await eventually(() => running.fake.tunnels() === before);
@@ -328,6 +345,7 @@ it("says plainly when nothing is listening, tries again, and wakes a napping san
 		const html = nothing.body.toString("utf8");
 		assert.match(html, new RegExp(`Nothing is listening on port ${port} yet`));
 		assert.match(html, /http-equiv="refresh"/);
+		assert.ok(!html.includes(running.fake.token), "no hub token in a plain page");
 
 		// The app starts listening: the next request reaches it.
 		app = await startApp((_req, res) => res.end("up now"), undefined, port);

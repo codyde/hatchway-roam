@@ -13,3 +13,81 @@ Pi Roam has port forwards (`pi.ports`): agents' tools `pi__ports__forwards__open
 - Connected computers have no carrier in this version.
 
 Hub: `GET /api/exposures`, `POST`, `PATCH /api/exposures/:id` `{ port?, visibility? }`, `DELETE`; rows `{ id, name, hostname, url, port, visibility, box, box_id, runner_online }`; private ones have no `url`. Source: `crates/vmhub/src/exposures.rs`, `preview.rs`.
+
+## As built
+
+- **Carrier**: `previews.ts` contributes the `Sandbox` kind's `ForwardCarrier`. A forward is one row in the plugin's own
+  table (`forward-store.ts`), keyed by machine and `p<port>`: its name, opener, public state, hub exposure id, local
+  proxy port, any open request, and whether its session is archived. The ports plugin's own tools and card work
+  unchanged; `list` shows the proxy's address (and the public one once public).
+- **Proxy** (`proxy.ts`): one `node:http` server per forward on `127.0.0.1` at a free port. HTTP and WebSocket go
+  through `hub.tunnel` to the sandbox's port. All proxies share one tunnel pool (`TunnelPool`, 8 tunnels at most:
+  the hub's 16 less room for the door and other tools): a pooled HTTP/1.1 connection is reused for a few seconds
+  after its last use and then closed, so no tunnel stays open while nobody uses it; requests beyond the tunnels wait
+  in line. Each pool key is a forward, and closing or archiving it closes its tunnels.
+- **Public links**: a person's `Make public link` creates `POST /api/exposures` `{box, port, name, visibility:
+  "public"}` with an `Idempotency-Key`. The name comes from the session's name (its workspace's `answerOf` name) and
+  the port, in a DNS label; when the hub says the name is taken or reserved, a few random hex characters are added
+  (up to five tries). `Make private` deletes the exposure and clears the address. The ports the hub never exposes
+  publicly (22, 3389, 5900, 5901, 6080, 9222, 11435, 11436) are refused with the hub's own sentence, before any
+  exposure is made.
+- **An agent's public ask**: `public: true` from an agent's tool opens the private preview and raises a
+  `hatchway-sandboxes.public` request from the server (`raiseAsServer`, `by: { kind: "agent", session }`) at the
+  session, answered by a person at Participant or above. Server-raised requests place no transcript card and no
+  notice; the request shows in the Inbox and in the Preview pane (`PreviewAsks`, with the default Allow/Decline
+  form). The server follows it with `RequestOutcomeOf`; a resolved request makes the preview public, a decline,
+  decline-like closure or expiry leaves it private. The agent is not told by a new turn: its next `list` shows the
+  public address (the tool answer it already got says private).
+- **Archive, restore, removal**: archiving a session stops its proxies, deletes its exposures, marks its rows
+  archived and clears their public state. A restore waits for the session to be live again and starts the private
+  proxies, never the public links. Removing a session (and the plugin's `SessionRemoved` step) deletes its exposures
+  and forgets its rows.
+- **Preview pane** (`preview-pane.tsx`, side part `hatchway-sandboxes.preview`): the session's sandbox previews from
+  `ForwardsOn` (Pi Roam's own, so only someone who may read the machine's port forwards sees them), a tab per
+  preview when there are several, the private address with Reload, Open in browser, Copy link and desktop/phone
+  width, Make public link / Make private (the ports kind's `manage` tick, an owner's), the public address with Copy
+  link, the open ask's form, and the page in a sandboxed iframe (`sandbox="allow-scripts allow-same-origin
+  allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"`, `referrerpolicy=
+  "no-referrer"`). A frame that doesn't fire `load` within 3 s is reported as refusing frames, with Open in browser.
+  A page whose host isn't loopback (another device) says the `127.0.0.1` address can't be opened there and offers
+  the public link.
+- **CSP**: the server contributes `frame-src` to the `Http` registry from a writable listing only its running proxy
+  addresses (`http://127.0.0.1:<port>`); stopping a proxy takes its address out. No sandbox or hub address is ever a
+  frame source.
+- **Opening by itself**: a header part (`PreviewOpener`) watches the session's previews; the first time one appears
+  while someone watches the session (and `useSessionSide()` exists) it stores `opened` for the session in
+  localStorage and opens the pane without focus. Once the pane has been closed (or unmounted after being shown),
+  the session's key becomes `closed` and it never opens by itself again.
+
+## What the proxy trusts, and why
+
+- **Only its own `Host`**: `127.0.0.1:<its port>`. Browsers reach it at that address; a page elsewhere that resolves
+  its own name to `127.0.0.1` (DNS rebinding) sends another `Host` and is refused with 403. Requests without a
+  `Host`, or with an absolute request target, are refused too.
+- **Nothing of Pi's**: the proxy adds no credential and no identifying header. It drops incoming `Cookie` and
+  discards `Set-Cookie` responses: browser cookies are scoped by host, not port, so the page's cookies for
+  `127.0.0.1` would include Pi's own session cookie, and a cookie the sandbox set would be sent to Pi's server. No
+  hub token is ever placed in a page, a header, an error or a log; the hub is reached only by the server's
+  `hubClient`.
+- **Nothing of its own**: it does not add `X-Forwarded-*`, `Forwarded` or `X-Real-IP`, and drops those (and
+  hop-by-hop headers, `Expect`) from what it receives. `Host` is rewritten to the app's own loopback address
+  (`127.0.0.1:<port>`). The app's own `Authorization` header passes unchanged: the app's login is the app's matter.
+- **Cross-site requests**: a request from another page arrives with no cookie and no token from us, so it gains
+  nothing beyond what any anonymous client could send; the app's own checks (Origin, CSRF tokens) are its own
+  matter. GET and POST alike cross the proxy with exactly the headers the browser sent, minus those above.
+- **WebSocket upgrades**: same `Host` check; the handshake passes through and after `101` the tunnel carries bytes
+  both ways until either side closes. A tunnel that can't be opened is a 502 with a short plain answer.
+- **The app's view of a failed connection**: a tunnel that can't be opened asks the hub for the box: gone → 404
+  "This sandbox was deleted at Hatchway"; offline → 503 "The sandbox isn't reachable right now" with a 2 s retry;
+  signed out → "This Mac isn't signed in to Hatchway"; otherwise → 502 "Nothing is listening on port N yet" with a
+  2 s meta refresh. A tunnel that opened but got no answer in 120 s gets "The app didn't answer". The proxy asks
+  `hub.tunnel` which wakes a napping sandbox.
+
+## Not yet, or limited
+
+- A server-raised public ask has no transcript card and no wake notice (see above).
+- Sandbox apps can't keep cookies through the private proxy (they'd collide with Pi's host cookies); the public
+  link is a different host and behaves normally.
+- The pane's frame-refused and another-device paths are not covered by an automated page test (the frame one is a
+  3 s load timeout; the other device needs a non-loopback page address).
+- Connected computers and This Pi have no carrier: their ports don't forward through this plugin.

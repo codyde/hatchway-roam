@@ -42,3 +42,10 @@ Sharing a session shares its sandbox and nothing else of your Hatchway account; 
 Whoever is an **Editor** of the session has full control inside its sandbox: root in its terminals, its files, and
 anything installed in it. Whoever can message the session (Participant and above) makes its agent act with the
 accounts this Mac is signed in to. Give roles with that in mind.
+
+## Previews and public links
+
+An agent starts a server in its sandbox and forwards its port with Pi Roam's port forward tools; the session's
+Preview pane shows it beside the conversation. A private preview is a proxy on `127.0.0.1` carried to the sandbox
+through `hub.tunnel`; a public link is a Hatchway exposure made by a person. See `docs/previews.md` for the proxy's
+rules (what it trusts, what it strips) and its limits.

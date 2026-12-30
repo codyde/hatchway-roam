@@ -26,9 +26,9 @@ import { PreviewAsks } from "./preview-asks.ts";
 import "./preview-pane.css";
 
 const NONE: readonly ThingId[] = [];
-const FORWARD_READ = ["status", "forwards"] as const;
+const FORWARD_READ = ["forwards"] as const;
 const ASK_READ = ["asks"] as const;
-const PORTS_READ = ["disabled"] as const;
+const PORTS_READ = [] as const;
 /** How long a frame may take to load before the app is said not to allow frames. */
 const FRAME_WAIT_MS = 3000;
 

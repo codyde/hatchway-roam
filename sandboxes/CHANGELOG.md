@@ -7,3 +7,9 @@
 - Hatchway Desktop's sandbox frame around a session's message box while its shown conversation works on a sandbox or on New sandbox: a tinted border with corner marks, a soft glow and a tab reading `sandbox · <name>` (from Pi Roam's information tokens, so it reads in Pi Roam's look and in every Hatchway Look theme; it adds no layout and respects reduced motion).
 - Hatchway's cube as the kinds' icon.
 - A dropdown for where a session works: this Mac, a connected computer, or a new Hatchway or Railway sandbox.
+
+## [Unreleased]
+
+### Added
+
+- Previews: the agents' port forward tools work on a sandbox. Each private preview is a small proxy on 127.0.0.1 carried to the sandbox's port through the hub's tunnel; a public link is a hub exposure, made by a person (an agent's public ask raises a request). Archived sessions' proxies stop and their public links come down; a restore brings back the private ones only. A Preview pane beside a session shows its previews, an address to copy, Reload, a desktop or phone width, Make public link and the page in a sandboxed frame.
