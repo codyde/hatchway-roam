@@ -588,6 +588,15 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 					if (ws.readyState === WebSocket.OPEN) pump();
 					else if (ws.readyState !== WebSocket.CONNECTING) finish("The tunnel closed.");
 				},
+				destroy() {
+					if (ended) return;
+					finish("The tunnel was closed.");
+					try {
+						ws.close();
+					} catch {
+						// Already closing.
+					}
+				},
 			};
 		},
 	};

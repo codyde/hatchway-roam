@@ -23,6 +23,7 @@ import { MachineSync, SandboxService } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 import { postBoxOf } from "./post-box.ts";
 import { BeforeSandbox } from "./preferences.ts";
+import { servePreviews } from "./previews.ts";
 import { sandboxConnector, serveSandbox } from "./sandbox.ts";
 import { serveService } from "./service.ts";
 import { serveSessionSandbox } from "./session-sandbox.ts";
@@ -64,6 +65,7 @@ export default defineFacet((host, self) => {
 	serveSandbox(host);
 	serveConnectedMachine(host);
 	serveSessionSandbox(host);
+	servePreviews(host, { hub });
 	// Each connector is its own contributor: the registry keys a contribution by its plugin and object.
 	contribute(host, sandboxesPlugin.id("connector-new"), (object) => {
 		object.contribute(MachineHosts, newSandboxConnector(NewSandbox.name));

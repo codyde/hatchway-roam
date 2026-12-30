@@ -37,7 +37,10 @@ export type Exposure = {
 /** A raw byte stream to a port of a sandbox, through the hub's tunnel. */
 export type Tunnel = {
 	write(data: Uint8Array): void;
+	/** Closes the write half; the sandbox's remaining output still comes until it closes. */
 	close(): void;
+	/** Closes the tunnel now, in both directions. */
+	destroy?(): void;
 };
 export type TunnelEvents = { data(chunk: Uint8Array): void; end(reason: string): void };
 
