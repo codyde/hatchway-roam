@@ -47,7 +47,7 @@ export function useForNew(workspace: WorkspaceId) {
 	const [before, setBefore] = usePreference(BeforeSandbox);
 	const location = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
 	const choice = choiceOf(location, device);
-	const choose = (next: WhereChoice): void => {
+	const choose = (next: WhereChoice, folder?: string): void => {
 		if (edit === undefined || thing === undefined || next === choice) return;
 		void action.run(async (ctx: Context) => {
 			if (next === "this-pi") {
@@ -56,7 +56,16 @@ export function useForNew(workspace: WorkspaceId) {
 			}
 			// Kept first: leaving This Pi must always be able to come back to what it was.
 			if (choice === "this-pi") await setBefore({ ...before, [thing]: location }, ctx);
-			await edit.setFields({ location: { kind: "scratch", machine: next } }, ctx);
+			// A workspace starts in its repository folder; any other machine in a scratch folder there.
+			await edit.setFields(
+				{
+					location:
+						folder === undefined
+							? { kind: "scratch", machine: next }
+							: { kind: "folder", location: { machine: next, folder } },
+				},
+				ctx,
+			);
 		});
 	};
 	return {

@@ -5,7 +5,7 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LanIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox } from "./contract.ts";
+import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { PreviewPane } from "./contract.web.ts";
 import { SandboxFramePart } from "./frame.tsx";
 import { PreviewOpener, PreviewPaneView } from "./preview-pane.tsx";
@@ -23,6 +23,7 @@ import {
 import { sandboxesPlugin } from "./plugin.ts";
 import { SANDBOX_READ, SandboxSettings } from "./sandbox-settings.tsx";
 import { WhereMenuPart } from "./where-menu.tsx";
+import { WORKSPACE_READ, WorkspaceSettings } from "./workspace-settings.tsx";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, NewSandbox, {
@@ -52,6 +53,13 @@ export default defineFacet((_host, self) => {
 		views: [],
 		configuration: true,
 		settings: { component: SandboxSettings, read: SANDBOX_READ },
+	});
+	thingPage(self, Workspace, {
+		title: messages.message("workspaceKind"),
+		icon: SandboxIcon,
+		views: [],
+		configuration: true,
+		settings: { component: WorkspaceSettings, read: WORKSPACE_READ },
 	});
 	composerPart(self, { slot: "controls", part: sandboxesPlugin.id("where-menu"), component: WhereMenuPart });
 	composerPart(self, { slot: "below", part: sandboxesPlugin.id("sandbox-frame"), component: SandboxFramePart });

@@ -30,7 +30,7 @@ export function serveSessionSandbox(host: FacetHost<PiRoamPrincipal>): void {
 		({ session }, _principal, _admitted, self) => {
 			const service = self.get(SandboxService, {});
 			return {
-				ensure: ({ provider }, ctx) => service.ensure({ session, provider }, ctx),
+				ensure: ({ provider, from }, ctx) => service.ensure({ session, provider, from }, ctx),
 				target: ({ machine }, ctx) =>
 					service.target({ machine, holder: { kind: "agent", workspace: session, session } }, ctx),
 			};

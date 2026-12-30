@@ -2,6 +2,7 @@
 // sandbox, a machine living in its session; and `ConnectedMachine`, one of the account's own computers. See docs/design.md. Data only: every facet imports it.
 
 import {
+	arr,
 	bool,
 	editor,
 	type IdOf,
@@ -110,3 +111,70 @@ export const Sandbox = sandboxesPlugin.thing("sandbox", {
 });
 export type SandboxId = IdOf<typeof Sandbox>;
 export const SandboxId = str<SandboxId>();
+
+/** How a workspace stands at the hub, as this plugin keeps it: building its first template, ready, rebuilding, failed, or going. */
+export const WorkspaceState = oneOf("provisioning", "ready", "refreshing", "failed", "deleting");
+export type WorkspaceState = Static<typeof WorkspaceState>;
+
+/** The fields of a workspace's facts: what it is and how its template stands. */
+export const WorkspaceFactsFields = {
+	/** The hub's id of the workspace. */
+	workspace: str(),
+	description: str(),
+	/** The primary repository (`owner/name`). */
+	repo: str(),
+	/** Every repository of the workspace, the primary first. */
+	repos: arr(str()),
+	/** Where the repository is in a sandbox (`/root/work/<repo name>`). */
+	repoDir: str(),
+	/** Where the build wrote its notes for agents (`/root/work/AGENTS.md`). */
+	notesPath: str(),
+	phase: WorkspaceState,
+	/** Whether a finished template exists to copy sandboxes from (the old one still serves while a rebuild runs). */
+	ready: bool(),
+	/** Why the last build failed; empty when it didn't. */
+	error: str(),
+	/** The build step under way now, or empty. */
+	step: str(),
+	/** How many commits the template is behind its branch; -1 when the hub doesn't know. */
+	behind: int(),
+	/** Whether the settings changed since the last build, so a rebuild would apply them. */
+	rebuildNeeded: bool(),
+	vcpus: int(),
+	memMib: int(),
+	diskMib: int(),
+	/** When the template was built, in Unix seconds; 0 before a finished build. */
+	builtAt: int(),
+	/** The commit the template holds. */
+	commit: str(),
+};
+
+/** What a workspace is and how its template stands: the hub's list row for it, kept by the sync. */
+export const WorkspaceFacts = obj(WorkspaceFactsFields);
+export type WorkspaceFacts = Static<typeof WorkspaceFacts>;
+
+/**
+ * A Hatchway workspace of the account: a project prepared once at Hatchway (cloned, installed, built), kept as a thing
+ * in Global by this plugin's sync only, keyed by the hub's id. A session started on it gets a sandbox that is a copy of
+ * its template, working in its repository folder. The old template keeps serving while a rebuild runs.
+ */
+export const Workspace = sandboxesPlugin.thing("workspace", {
+	implements: Machine,
+	version: 1,
+	input: obj({ workspace: str({ min: 1, max: 100 }) }),
+	state: WorkspaceFactsFields,
+	methods: {
+		/** Asks the hub to rebuild the template; the old one keeps serving until the new one is ready. */
+		rebuild: method(obj({}), nul()),
+	},
+	ticks: {
+		edit: {
+			label: messages.message("tickWorkspaceEdit"),
+			for: "people",
+			gives: ["rebuild"],
+			atLeast: editor,
+		},
+	},
+});
+export type WorkspaceThingId = IdOf<typeof Workspace>;
+export const WorkspaceThingId = str<WorkspaceThingId>();

@@ -16,6 +16,49 @@ export type HubMachine = {
 	readonly online: boolean;
 };
 
+/** How a workspace stands at the hub: building its first template, ready, rebuilding, failed, or going. */
+export type HubWorkspaceState = "provisioning" | "ready" | "refreshing" | "failed" | "deleting";
+
+/** One of the account's Hatchway workspaces, as the hub lists it (`GET /api/workspaces`). */
+export type HubWorkspace = {
+	readonly id: string;
+	readonly name: string;
+	readonly description: string;
+	/** The primary repository, `owner/name`. */
+	readonly repo: string;
+	/** Every repository of the workspace, the primary first. */
+	readonly repos: readonly string[];
+	readonly repoDir: string;
+	readonly notesPath: string;
+	readonly state: HubWorkspaceState;
+	/** Whether a finished template exists to copy sandboxes from (the old one still serves while a rebuild runs). */
+	readonly ready: boolean;
+	readonly error: string;
+	/** The build step under way now (`clone`, `setup`, `agent`, `finish`), or none. */
+	readonly step: string;
+	/** How many commits the template is behind its branch; `null` when the hub doesn't know. */
+	readonly behind: number | null;
+	readonly rebuildNeeded: boolean;
+	readonly vcpus: number;
+	readonly memMib: number;
+	readonly diskMib: number;
+	/** When the template was built, in Unix seconds; `null` before the first build finished. */
+	readonly builtAt: number | null;
+	/** The commit the template was built at. */
+	readonly commit: string;
+	readonly sandboxes: number;
+};
+
+/** A sandbox made as a copy of a workspace: its box, its repository folder, and how the fast-forward went. */
+export type WorkspaceSandbox = {
+	readonly box: Box;
+	readonly repoDir: string;
+	readonly commit: string | null;
+	readonly synced: boolean;
+	/** Why the fast-forward to the newest commit didn't happen; `null` when it did. Never an error. */
+	readonly syncError: string | null;
+};
+
 export type ExecAnswer = { readonly code: number | null; readonly stdout: string; readonly stderr: string };
 
 /** Whether an exposure is served to anyone (`public`) or not; private ones have no `url`. */
@@ -94,4 +137,14 @@ export type Hub = {
 	): Promise<Exposure>;
 	/** Deletes an exposure; nothing happens for one gone. */
 	removeExposure(id: string, context: Context): Promise<void>;
+	/** The account's workspaces; refused when the hub has workspaces turned off. */
+	workspaces(context: Context): Promise<readonly HubWorkspace[]>;
+	/** Makes a sandbox as a copy of workspace `workspace`, under `key`; the hub names it `name`. Hatchway only. */
+	workspaceSandbox(
+		workspace: string,
+		options: { readonly name: string; readonly key: string },
+		context: Context,
+	): Promise<WorkspaceSandbox>;
+	/** Asks the hub to rebuild `workspace`'s template; the old template keeps serving until the new one is ready. */
+	workspaceRefresh(workspace: string, context: Context): Promise<HubWorkspace>;
 };

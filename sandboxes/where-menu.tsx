@@ -1,7 +1,9 @@
 // Where sessions started here will work: the start screen's dropdown beside Send (`docs/where.md`). One closed
 // button shows the choice with its mark (This Pi's laptop, a computer's servers, a sandbox's cube) and name; Pi's Menu
 // opens above it with This Pi, the place's other computers under Connected (Hatchway's own connected computers first,
-// then SSH hosts, Radius machines and any other machine, by name) and the two new sandboxes under New sandbox. It
+// then SSH hosts, Radius machines and any other machine, by name), the account's workspaces under From a workspace
+// (name and repository; one still building or failed is shown, not choosable, with why) and the two new sandboxes under
+// New sandbox. Choosing a workspace writes its repository folder on its machine as the place's default. It
 // reads the sentence over the field: a folder or machine picked there by hand wins for this session, and the button
 // and frame show what the session will really use. The place's own choice is kept as its Session defaults'
 // location (`use-for-new.ts`); a reader who may not edit them gets the button read only, why in its tooltip.
@@ -31,11 +33,16 @@ import {
 	NewSandbox,
 	type NewSandboxId,
 	Sandbox,
+	Workspace,
+	type WorkspaceThingId,
 } from "./contract.ts";
 import { MachineIcon, SandboxIcon, ThisPiIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
 import { NEW_RAILWAY_READ, NEW_SANDBOX_READ } from "./new-sandbox-settings.tsx";
 import { useForNew, type WhereChoice } from "./use-for-new.ts";
+
+/** What a workspace's row in the dropdown reads. */
+const WHERE_WORKSPACE_READ = ["repo", "repos", "repoDir", "phase", "ready", "error", "step"] as const;
 
 /** One machine row as the machine picker lists it. */
 type MachineRow = Extract<MachinesHold, { readonly kind: "ready" }>["rows"][number];
@@ -56,6 +63,8 @@ type PlaceMachines = {
 	readonly ssh: ReadonlySet<string>;
 	readonly radius: ReadonlySet<string>;
 	readonly sandboxes: ReadonlySet<string>;
+	/** The account's workspaces at the place, by thing id, with the name each goes by. */
+	readonly workspaces: ReadonlyMap<string, string>;
 };
 
 /** A kind's one seeded thing at `workspace`: the last row not hidden, as `useNearestDefaults` reads its list. */
@@ -86,6 +95,22 @@ function useKindThings<K extends AnyKind>(workspace: WorkspaceId, Kind: K) {
 	return { ready, ids };
 }
 
+/** The names of every thing of `Kind` at `workspace`, by thing id, in list order. */
+function useKindNames<K extends AnyKind>(workspace: WorkspaceId, Kind: K) {
+	const things = useThings(workspace, { kind: Kind });
+	const ready = things.kind === "ready";
+	const named = useMemo(() => {
+		const found = new Map<string, string>();
+		if (things.kind === "ready")
+			for (const row of things.rows) {
+				const id = idOf(Kind, row);
+				if (id !== undefined) found.set(id, row.name);
+			}
+		return found;
+	}, [things, Kind]);
+	return { ready, named };
+}
+
 /** New sandbox as `workspace` has it: its id, its name, and whether it can be used now. */
 export function useNewSandbox(
 	workspace: WorkspaceId,
@@ -108,6 +133,7 @@ function usePlaceMachines(workspace: WorkspaceId): PlaceMachines {
 	const ssh = useKindThings(workspace, SshHost);
 	const radius = useKindThings(workspace, RadiusMachine);
 	const sandboxes = useKindThings(workspace, Sandbox);
+	const workspaces = useKindNames(workspace, Workspace);
 	return useMemo(
 		() => ({
 			ready:
@@ -118,7 +144,8 @@ function usePlaceMachines(workspace: WorkspaceId): PlaceMachines {
 				connected.ready &&
 				ssh.ready &&
 				radius.ready &&
-				sandboxes.ready,
+				sandboxes.ready &&
+				workspaces.ready,
 			rows: machines.kind === "ready" ? machines.rows : [],
 			thisDevice: device.item?.id as MachineId | undefined,
 			newSandbox: sandbox.item,
@@ -127,8 +154,9 @@ function usePlaceMachines(workspace: WorkspaceId): PlaceMachines {
 			ssh: ssh.ids,
 			radius: radius.ids,
 			sandboxes: sandboxes.ids,
+			workspaces: workspaces.named,
 		}),
-		[machines, sandbox, railway, device, connected, ssh, radius, sandboxes],
+		[machines, sandbox, railway, device, connected, ssh, radius, sandboxes, workspaces],
 	);
 }
 
@@ -145,6 +173,7 @@ export type StartWhere =
 	| { readonly kind: "this-pi" }
 	| { readonly kind: "hatchway"; readonly machine: MachineId }
 	| { readonly kind: "railway"; readonly machine: MachineId }
+	| { readonly kind: "workspace"; readonly machine: MachineId; readonly name: string }
 	| { readonly kind: "machine"; readonly machine: MachineId; readonly name: string };
 
 /** The text after `marker` inside `within`, in document order. */
@@ -212,14 +241,18 @@ function resolveStart(place: PlaceMachines, forNew: ReturnType<typeof useForNew>
 	if (said.kind === "this-pi") id = "this-pi";
 	else if (said.kind === "named") {
 		const row = place.rows.find((each) => each.name === said.name);
+		const workspace = [...place.workspaces].find(([, name]) => name === said.name);
 		// A machine no longer there falls back to This Pi, as a session's start does.
-		id = row === undefined || row.machine === place.thisDevice ? "this-pi" : row.machine;
+		if (row !== undefined) id = row.machine === place.thisDevice ? "this-pi" : row.machine;
+		else if (workspace !== undefined) id = workspace[0] as MachineId;
+		else id = "this-pi";
 	} else {
 		id = forNew.choice;
 		if (id !== "this-pi") {
 			const known =
 				id === place.newSandbox?.id ||
 				id === place.newRailway?.id ||
+				place.workspaces.has(id) ||
 				place.rows.some((each) => each.machine === id);
 			if (!known) id = "this-pi";
 		}
@@ -227,6 +260,8 @@ function resolveStart(place: PlaceMachines, forNew: ReturnType<typeof useForNew>
 	if (id === "this-pi" || id === place.thisDevice) return { kind: "this-pi" };
 	if (id === place.newSandbox?.id) return { kind: "hatchway", machine: id };
 	if (id === place.newRailway?.id) return { kind: "railway", machine: id };
+	const workspaceName = place.workspaces.get(id);
+	if (workspaceName !== undefined) return { kind: "workspace", machine: id, name: workspaceName };
 	const row = place.rows.find((each) => each.machine === id);
 	return row === undefined ? { kind: "this-pi" } : { kind: "machine", machine: id, name: row.name };
 }
@@ -254,7 +289,8 @@ export function WhereMenuPart({ where, focus }: ComposerButtonProps) {
 /** The closed button's mark for `where`: this Mac's laptop, a computer's servers, a sandbox's cube. */
 function WhereMark({ where }: { readonly where: StartWhere }) {
 	if (where.kind === "this-pi") return <ThisPiIcon size={16} />;
-	if (where.kind === "hatchway" || where.kind === "railway") return <SandboxIcon size={16} />;
+	if (where.kind === "hatchway" || where.kind === "railway" || where.kind === "workspace")
+		return <SandboxIcon size={16} />;
 	return <MachineIcon size={16} />;
 }
 
@@ -300,6 +336,64 @@ function MachineItem({ row, checked, onPick, offline = false }: MachineItemProps
 	);
 }
 
+/** One of the account's workspaces: its name, its repository, and why it can't be chosen while it isn't ready. */
+function WorkspaceItem({
+	workspace,
+	id,
+	name,
+	checked,
+	onPick,
+}: {
+	readonly workspace: WorkspaceId;
+	readonly id: WorkspaceThingId;
+	readonly name: string;
+	readonly checked: boolean;
+	readonly onPick: (repoDir: string) => void;
+}) {
+	const { t } = useMessages(messages);
+	// Only a workspace's row is drawn by this one, so its id is one of that kind's.
+	const held = useThing(Workspace, workspace, id, WHERE_WORKSPACE_READ);
+	const shown = held.kind === "ready" ? held.held.data : undefined;
+	const primaryRepo = shown?.repo ?? "";
+	const allRepos = shown?.repos ?? [];
+	const phase = shown?.phase ?? "provisioning";
+	const ready = shown?.ready ?? false;
+	const failure = shown?.error ?? "";
+	const step = shown?.step ?? "";
+	const repoDir = shown?.repoDir ?? "";
+	const repo = allRepos.length > 1 ? allRepos.join(", ") : primaryRepo;
+	const usable = shown !== undefined && ready && phase !== "deleting";
+	let why: string | undefined;
+	if (shown === undefined) why = t("workspaceNotReady");
+	else if (phase === "provisioning") why = t("workspaceBuildingWhy", step);
+	else if (phase === "deleting") why = t("workspaceDeletingWhy");
+	else if (!ready) why = t("workspaceFailedWhy", failure);
+	else if (phase === "refreshing") why = t("workspaceRebuilding");
+	const blocked = !usable;
+	const pick = blocked ? undefined : () => onPick(repoDir);
+	return (
+		<Menu.Item
+			aria-current={checked ? "true" : undefined}
+			data-checked={checked ? "" : undefined}
+			data-hatchway-where-item={id}
+			disabled={blocked}
+			endAdornment={checked ? <CheckIcon /> : undefined}
+			icon={<SandboxIcon size={16} />}
+			onClick={pick}
+		>
+			<span data-hatchway-where-text="">
+				<span data-hatchway-where-label="">{name}</span>
+				{repo === "" ? null : <span data-hatchway-where-sub="">{repo}</span>}
+				{why === undefined ? null : (
+					<span data-hatchway-where-sub="" data-hatchway-where-why="">
+						{why}
+					</span>
+				)}
+			</span>
+		</Menu.Item>
+	);
+}
+
 /** The dropdown (see the file's head). */
 function WhereMenu({ workspace, focus }: { readonly workspace: WorkspaceId; readonly focus: () => void }) {
 	const { t } = useMessages(messages);
@@ -320,7 +414,7 @@ function WhereMenu({ workspace, focus }: { readonly workspace: WorkspaceId; read
 				? t("whereHatchway")
 				: where.kind === "railway"
 					? t("whereRailway")
-					: where.kind === "machine"
+					: where.kind === "workspace" || where.kind === "machine"
 						? where.name
 						: "";
 	const mark = <WhereMark where={where} />;
@@ -359,7 +453,8 @@ function WhereMenu({ workspace, focus }: { readonly workspace: WorkspaceId; read
 			row.machine !== place.thisDevice &&
 			row.machine !== sandboxId &&
 			row.machine !== railwayId &&
-			!place.sandboxes.has(row.machine),
+			!place.sandboxes.has(row.machine) &&
+			!place.workspaces.has(row.machine),
 	);
 	const connected = usable.filter((row) => place.connected.has(row.machine));
 	const ssh = usable.filter((row) => place.ssh.has(row.machine));
@@ -436,6 +531,26 @@ function WhereMenu({ workspace, focus }: { readonly workspace: WorkspaceId; read
 											/>
 										);
 									})}
+								</Menu.Group>
+							)}
+							{place.workspaces.size === 0 ? null : (
+								<Menu.Group>
+									<Menu.GroupLabel data-hatchway-where-group="">{t("whereFromWorkspace")}</Menu.GroupLabel>
+									{[...place.workspaces]
+										.toSorted((a, b) => a[1].localeCompare(b[1]))
+										.map(([id, name]) => (
+											<WorkspaceItem
+												checked={where.kind === "workspace" && where.machine === id}
+												id={id as WorkspaceThingId}
+												key={id}
+												name={name}
+												onPick={(repoDir) => {
+													forNew.choose?.(id as MachineId, repoDir);
+													focus();
+												}}
+												workspace={workspace}
+											/>
+										))}
 								</Menu.Group>
 							)}
 							<Menu.Group>

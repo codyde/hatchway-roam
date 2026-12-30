@@ -6,6 +6,8 @@ export const messages = sandboxesPlugin.messages({
 	en: {
 		newKind: "New sandbox",
 		railwayKind: "Railway sandbox",
+		workspaceKind: "Hatchway workspace",
+		tickWorkspaceEdit: "Rebuild the workspace",
 		machineKind: "Connected computer",
 		sandboxKind: "Sandbox",
 		tickEdit: "Manage the sandbox",
@@ -75,6 +77,39 @@ export const messages = sandboxesPlugin.messages({
 			"It is deleted at Hatchway, with its files, its processes and everything installed in it. This can't be undone.",
 		deleteSandboxAct: "Delete",
 		site: "Your sandboxes at hatchway.run",
+
+		// A workspace's Settings and the dropdown's From a workspace group.
+		whereFromWorkspace: "From a workspace",
+		workspaceAbout:
+			"A session started here gets a sandbox that is a copy of this workspace, in its repository folder.",
+		workspaceRepo: "Repository",
+		workspaceState: "State",
+		workspaceBuilding: "Building",
+		workspaceReady: "Ready",
+		workspaceRebuilding: "Rebuilding",
+		workspaceFailed: "Failed",
+		workspaceDeleting: "Deleting",
+		workspaceBuildingWhy: (step: string) => (step === "" ? "Building" : `Building · ${step}`),
+		workspaceFailedWhy: (error: string) => (error === "" ? "Failed" : `Failed: ${error}`),
+		workspaceDeletingWhy: "Deleting",
+		workspaceNotReady: "Not ready yet",
+		workspaceBuilt: "Built",
+		workspaceBuiltAt: (when: string) => `Built ${when}`,
+		workspaceNotBuilt: "Not built yet",
+		workspaceBehind: "Commits behind",
+		workspaceBehindCount: (count: number) => `${count} commit${count === 1 ? "" : "s"} behind`,
+		workspaceUpToDate: "Up to date",
+		workspaceBehindUnknown: "Not checked",
+		workspaceChanged: "Settings changed since the last build.",
+		workspaceOldServes: "The old template still serves sandboxes.",
+		workspaceRebuild: "Rebuild",
+		workspaceRebuildLine: "Builds a new template from the current settings.",
+		workspaceRebuildTitle: "Rebuild this workspace?",
+		workspaceRebuildText:
+			"A new template is built from the current settings. The old template keeps serving sandboxes until the new one is ready.",
+		workspaceRebuildAct: "Rebuild",
+		workspaceNewProject: "New project from this workspace",
+		workspaceSite: "This workspace at hatchway.run",
 
 		// The frame around a session's message box.
 		frameLabel: (name: string) => `sandbox · ${name}`,

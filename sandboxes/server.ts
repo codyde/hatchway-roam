@@ -28,6 +28,9 @@ import { sandboxConnector, serveSandbox } from "./sandbox.ts";
 import { serveService } from "./service.ts";
 import { serveSessionSandbox } from "./session-sandbox.ts";
 import { serveStore } from "./store.ts";
+import { serveWorkspace, serveWorkspaceStore, workspaceConnector } from "./workspace.ts";
+import { WorkspaceStore } from "./workspace-store.ts";
+import { serveWorkspaceSync, WorkspaceSync } from "./workspace-sync.ts";
 
 /** The hub the server uses: the config `HATCHWAY_ROAM_CONFIG` names (a file, or a folder holding hub.json), else the CLI's. */
 function hubForServer(): Hub {
@@ -59,6 +62,9 @@ export default defineFacet((host, self) => {
 	serveStore(host);
 	serveMachineStore(host);
 	serveMachineSync(host, hub);
+	serveWorkspaceStore(host);
+	serveWorkspaceSync(host, hub);
+	serveWorkspace(host, hub);
 	serveService(host, { hub, door, postBox });
 	serveNewSandbox(host, hub, { kind: NewSandbox, account: (ctx) => hub.account(ctx) });
 	serveNewSandbox(host, hub, { kind: NewRailwaySandbox, account: (ctx) => hub.railway(ctx) });
@@ -79,12 +85,18 @@ export default defineFacet((host, self) => {
 	contribute(host, sandboxesPlugin.id("connector-machine"), (object) => {
 		object.contribute(MachineHosts, connectedMachineConnector(object.get(SandboxService, {})));
 	});
+	contribute(host, sandboxesPlugin.id("connector-workspace"), (object) => {
+		object.contribute(MachineHosts, workspaceConnector(object.get(WorkspaceStore, {})));
+	});
 	// Held for the plugin's life: the relay, the archive watch and the machine sync live in their objects.
 	contribute(host, sandboxesPlugin.id("service-held"), (object) => {
 		void object.get(SandboxService, {});
 	});
 	contribute(host, sandboxesPlugin.id("machine-sync-held"), (object) => {
 		void object.get(MachineSync, {});
+	});
+	contribute(host, sandboxesPlugin.id("workspace-sync-held"), (object) => {
+		void object.get(WorkspaceSync, {});
 	});
 	// A session removed for good forgets its rows (its box was left napping by the Sandbox thing's `deleted`).
 	self.contribute(SessionRemoved, async (session, ctx) => {

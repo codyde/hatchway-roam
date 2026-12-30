@@ -6,7 +6,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { BoxFacts } from "./contract.ts";
-import type { Box, ExecAnswer, Exposure, ExposureVisibility, Hub, HubMachine, Tunnel } from "./hub.ts";
+import type {
+	Box,
+	ExecAnswer,
+	Exposure,
+	ExposureVisibility,
+	Hub,
+	HubMachine,
+	HubWorkspace,
+	HubWorkspaceState,
+	Tunnel,
+	WorkspaceSandbox,
+} from "./hub.ts";
 
 export type HubErrorKind = "signed-out" | "not-found" | "offline" | "limit" | "refused" | "unreachable";
 
@@ -41,6 +52,7 @@ const CREATE_MEM_MIB = 4096;
 const MACHINE_OUTPUT_BYTES = 8 * 1024 * 1024;
 const RAILWAY_NOT_CONNECTED = "Railway isn't connected at Hatchway. Connect it in Hatchway's settings.";
 const MACHINE_OFFLINE = "That computer isn't connected to Hatchway right now.";
+const WORKSPACES_OFF = "This Hatchway hub doesn't offer workspaces.";
 
 type Login = { readonly url: string; readonly token: string };
 
@@ -386,6 +398,70 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 			);
 			if (answer.status === 404 && codeOf(answer) === "preview_not_found") return;
 			if (!answer.ok) throw errorFrom(answer);
+		},
+
+		async workspaces(context) {
+			const login = loginOrThrow();
+			const answer = await safe(
+				login,
+				{ method: "GET", path: "/api/workspaces", timeoutMs: GET_TIMEOUT_MS },
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			if (!isRecord(answer.json) || !Array.isArray(answer.json.workspaces)) {
+				throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			}
+			const workspaces: HubWorkspace[] = [];
+			for (const raw of answer.json.workspaces) {
+				const parsed = parseWorkspace(raw);
+				if (parsed !== undefined) workspaces.push(parsed);
+			}
+			return workspaces;
+		},
+
+		async workspaceSandbox(workspace, options, context) {
+			const login = loginOrThrow();
+			const body = JSON.stringify({ name: options.name, provider: "hatchway" });
+			const deadline = Date.now() + PENDING_TOTAL_MS;
+			while (true) {
+				const answer = await safe(
+					login,
+					{
+						method: "POST",
+						path: `/api/workspaces/${encodeURIComponent(workspace)}/sandboxes`,
+						body,
+						headers: { "idempotency-key": options.key },
+						timeoutMs: CREATE_TIMEOUT_MS,
+					},
+					context,
+				);
+				if (answer.status === 202 && isRecord(answer.json) && answer.json.pending === true) {
+					if (Date.now() >= deadline) {
+						throw new HubError("unreachable", "Hatchway is still making the sandbox. Try again shortly.");
+					}
+					await pause(PENDING_EVERY_MS, context);
+					continue;
+				}
+				if (!answer.ok) throw errorFrom(answer);
+				return parseWorkspaceSandbox(answer.json);
+			}
+		},
+
+		async workspaceRefresh(workspace, context) {
+			const login = loginOrThrow();
+			const answer = await once(
+				login,
+				{
+					method: "POST",
+					path: `/api/workspaces/${encodeURIComponent(workspace)}/refresh`,
+					timeoutMs: ACTION_TIMEOUT_MS,
+				},
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			const parsed = isRecord(answer.json) ? parseWorkspace(answer.json.workspace) : undefined;
+			if (parsed === undefined) throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			return parsed;
 		},
 
 		async tunnel(box, port, events, context): Promise<Tunnel> {
@@ -764,6 +840,7 @@ function errorFrom(answer: RawAnswer): HubError {
 	const status = answer.status;
 	if (status === 401) return new HubError("signed-out", SIGNED_OUT);
 	if (status === 404) {
+		if (code === "workspaces_disabled") return new HubError("refused", WORKSPACES_OFF);
 		if (code === "railway_not_configured") return new HubError("refused", RAILWAY_NOT_CONNECTED);
 		if (code === "box_not_found") return new HubError("not-found", "The sandbox doesn't exist anymore.");
 		if (code === "preview_not_found") return new HubError("not-found", "That public link doesn't exist anymore.");
@@ -862,6 +939,80 @@ function mapState(state: string): BoxFacts["state"] {
 		default:
 			return "unknown";
 	}
+}
+
+/** A workspace as `GET /api/workspaces` lists it; `undefined` for a row without an id. */
+function parseWorkspace(value: unknown): HubWorkspace | undefined {
+	if (!isRecord(value)) return undefined;
+	const id = textOf(value.id);
+	if (id === undefined) return undefined;
+	const repos: string[] = [];
+	if (Array.isArray(value.repos)) {
+		for (const raw of value.repos) {
+			if (!isRecord(raw)) continue;
+			const repo = textOf(raw.repo);
+			if (repo !== undefined) repos.push(repo);
+		}
+	}
+	const repo = textOf(value.repo) ?? repos[0] ?? "";
+	if (repos.length === 0 && repo !== "") repos.push(repo);
+	const template = isRecord(value.template) ? value.template : undefined;
+	const builtAt = typeof template?.built_at === "number" ? Math.trunc(template.built_at) : null;
+	const error = typeof value.error === "string" && value.error.trim() !== "" ? shortText(value.error) : "";
+	return {
+		id,
+		name: textOf(value.name) ?? id,
+		description: typeof value.description === "string" ? shortText(value.description) : "",
+		repo,
+		repos,
+		repoDir: textOf(value.repo_dir) ?? "",
+		notesPath: textOf(value.notes_path) ?? "",
+		state: mapWorkspaceState(typeof value.state === "string" ? value.state : ""),
+		ready: value.ready === true,
+		error,
+		step: textOf(value.step) ?? "",
+		behind: typeof value.behind === "number" ? Math.trunc(value.behind) : null,
+		rebuildNeeded: value.rebuild_needed === true,
+		vcpus: typeof value.vcpus === "number" ? Math.trunc(value.vcpus) : 0,
+		memMib: typeof value.mem_mib === "number" ? Math.trunc(value.mem_mib) : 0,
+		diskMib: typeof value.disk_mib === "number" ? Math.trunc(value.disk_mib) : 0,
+		builtAt,
+		commit: textOf(template?.commit) ?? "",
+		sandboxes: typeof value.sandboxes === "number" ? Math.trunc(value.sandboxes) : 0,
+	};
+}
+
+function mapWorkspaceState(state: string): HubWorkspaceState {
+	switch (state) {
+		case "provisioning":
+			return "provisioning";
+		case "ready":
+			return "ready";
+		case "refreshing":
+			return "refreshing";
+		case "deleting":
+			return "deleting";
+		default:
+			// The hub fails towards error for values it doesn't know.
+			return "failed";
+	}
+}
+
+/** A workspace sandbox as `POST /api/workspaces/:id/sandboxes` answers it. */
+function parseWorkspaceSandbox(value: unknown): WorkspaceSandbox {
+	const record = isRecord(value) ? value : {};
+	const box = parseBox(record.box);
+	const repoDir = textOf(record.repo_dir) ?? "";
+	if (repoDir === "") throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+	const syncError =
+		typeof record.sync_error === "string" && record.sync_error.trim() !== "" ? record.sync_error : null;
+	return {
+		box,
+		repoDir,
+		commit: textOf(record.commit) ?? null,
+		synced: record.synced === true && syncError === null,
+		syncError,
+	};
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

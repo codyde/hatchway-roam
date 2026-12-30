@@ -18,7 +18,7 @@ import type {
 } from "@earendil-works/pi-roam/v1/worker";
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
 import type { HarnessLocation } from "@earendil-works/pi-roam/v1/worker/harness";
-import type { Provider } from "./contract.ts";
+import type { Provider, WorkspaceThingId } from "./contract.ts";
 import { idleConnection } from "./idle.ts";
 import { type EnsureAnswer, filesOf, type RelayTarget } from "./own.ts";
 import { relayed } from "./relayed.ts";
@@ -26,7 +26,7 @@ import { relayed } from "./relayed.ts";
 /** How a machine's target is found, what `ensure` answers, and the classes connections are made with. */
 export type SandboxConnecting = {
 	readonly lookup: (machine: MachineId, workspace: WorkspaceId, context: Context) => Promise<RelayTarget>;
-	readonly ensure: (provider: Provider, context: Context) => Promise<EnsureAnswer>;
+	readonly ensure: (provider: Provider, from: WorkspaceThingId | undefined, context: Context) => Promise<EnsureAnswer>;
 	readonly Connection: typeof Connection;
 	readonly RemoteExecutionEnv: typeof RemoteExecutionEnv;
 	readonly openProcess: typeof openProcess;
@@ -46,10 +46,13 @@ export class SandboxConnections {
 		this.#connecting = connecting;
 	}
 
-	/** Session `session`'s one sandbox and folder (`SessionSandbox.ensure`), made at `provider` on first use. */
-	ensure(provider: Provider, context: Context): Promise<EnsureAnswer> {
+	/**
+	 * Session `session`'s one sandbox and folder (`SessionSandbox.ensure`), made at `provider` on first use, a copy of
+	 * Workspace thing `from` when given.
+	 */
+	ensure(provider: Provider, from: WorkspaceThingId | undefined, context: Context): Promise<EnsureAnswer> {
 		if (this.#closed) return Promise.reject(new Error("hatchway-sandboxes: the worker's sandbox connections closed"));
-		return this.#connecting.ensure(provider, context);
+		return this.#connecting.ensure(provider, from, context);
 	}
 
 	/** The environment at `location` on Sandbox thing `machine`, held in `workspace`, on its current connection. */
