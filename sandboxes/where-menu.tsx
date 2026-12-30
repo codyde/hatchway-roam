@@ -25,6 +25,7 @@ import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcr
 import { useLayoutEffect, useMemo, useState } from "react";
 import {
 	ConnectedMachine,
+	type ConnectedMachineId,
 	NewRailwaySandbox,
 	type NewRailwaySandboxId,
 	NewSandbox,
@@ -39,14 +40,8 @@ import { useForNew, type WhereChoice } from "./use-for-new.ts";
 /** One machine row as the machine picker lists it. */
 type MachineRow = Extract<MachinesHold, { readonly kind: "ready" }>["rows"][number];
 
-/** What This device's kind asks for: its one row. */
-const DEVICE = { kind: ThisDevice } as const;
-
-/** The kinds whose things are machines at a place, apart from This device and the sandboxes themselves. */
-const CONNECTED = { kind: ConnectedMachine } as const;
-const SSH = { kind: SshHost } as const;
-const RADIUS = { kind: RadiusMachine } as const;
-const SANDBOXES = { kind: Sandbox } as const;
+/** What a connected computer's item reads. */
+const ONLINE = ["online"] as const;
 
 /** What a place's machines are, as the dropdown and the frame read them. */
 type PlaceMachines = {
@@ -157,7 +152,8 @@ function textAfter(marker: Node, within: Element): string {
 	const walker = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
 	let text = "";
 	for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-		if ((marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+		// The marker's own words follow it too, as its contents.
+		if (!marker.contains(node) && (marker.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
 			text += node.textContent ?? "";
 	}
 	return text.trim();
@@ -257,9 +253,51 @@ export function WhereMenuPart({ where, focus }: ComposerButtonProps) {
 
 /** The closed button's mark for `where`: this Mac's laptop, a computer's servers, a sandbox's cube. */
 function WhereMark({ where }: { readonly where: StartWhere }) {
-	if (where.kind === "this-pi") return <ThisPiIcon />;
-	if (where.kind === "hatchway" || where.kind === "railway") return <SandboxIcon />;
-	return <MachineIcon />;
+	if (where.kind === "this-pi") return <ThisPiIcon size={16} />;
+	if (where.kind === "hatchway" || where.kind === "railway") return <SandboxIcon size={16} />;
+	return <MachineIcon size={16} />;
+}
+
+type MachineItemProps = {
+	readonly row: MachineRow;
+	readonly workspace: WorkspaceId;
+	readonly checked: boolean;
+	readonly onPick: () => void;
+};
+
+/** One of Hatchway's connected computers: the hub says whether it is online, before anyone tried to reach it. */
+function ConnectedItem(props: MachineItemProps) {
+	// Only a connected computer's row is drawn by this one, so its id is one of that kind's.
+	const held = useThing(ConnectedMachine, props.workspace, props.row.machine as string as ConnectedMachineId, ONLINE);
+	return <MachineItem {...props} offline={held.kind === "ready" && !held.held.data.online} />;
+}
+
+/** Holds a connected computer ahead, so the open menu knows at once that it is offline and its rows never move. */
+function HeldAhead({ row, workspace }: Pick<MachineItemProps, "row" | "workspace">) {
+	useThing(ConnectedMachine, workspace, row.machine as string as ConnectedMachineId, ONLINE);
+	return null;
+}
+
+/** One computer of the menu; offline as given, or as the last try to reach it found. */
+function MachineItem({ row, checked, onPick, offline = false }: MachineItemProps & { readonly offline?: boolean }) {
+	const { t } = useMessages(messages);
+	const away = offline || row.status === "unavailable";
+	return (
+		<Menu.Item
+			aria-current={checked ? "true" : undefined}
+			data-checked={checked ? "" : undefined}
+			data-hatchway-where-item={row.machine}
+			disabled={away}
+			endAdornment={checked ? <CheckIcon /> : undefined}
+			icon={<MachineIcon size={16} />}
+			onClick={away ? undefined : onPick}
+		>
+			<span data-hatchway-where-text="">
+				<span data-hatchway-where-label="">{row.name}</span>
+				{away ? <span data-hatchway-where-sub="">{t("whereOffline")}</span> : null}
+			</span>
+		</Menu.Item>
+	);
 }
 
 /** The dropdown (see the file's head). */
@@ -348,97 +386,93 @@ function WhereMenu({ workspace, focus }: { readonly workspace: WorkspaceId; read
 		focus();
 	};
 	return (
-		<Menu.Root popup={popup}>
-			<Menu.Trigger
-				render={
-					<Button
-						data-hatchway-where={where.kind}
-						density="compact"
-						disabled={forNew.pending}
-						hierarchy="tertiary"
-						iconEnd={<KeyboardArrowDownIcon />}
-						iconStart={mark}
-						type="button"
-					/>
-				}
-			>
-				{closed}
-			</Menu.Trigger>
-			<Menu.Portal>
-				<Menu.Positioner align="end" side="top" sideOffset={4}>
-					<Menu.Popup data-hatchway-where-menu="">
-						<Menu.Item
-							aria-current={where.kind === "this-pi" ? "true" : undefined}
-							data-checked={where.kind === "this-pi" ? "" : undefined}
-							data-hatchway-where-item="this-pi"
-							endAdornment={where.kind === "this-pi" ? <CheckIcon /> : undefined}
-							icon={<ThisPiIcon />}
-							onClick={() => pick("this-pi")}
-						>
-							<span data-hatchway-where-text="">
-								<span data-hatchway-where-label="">{t("thisPi")}</span>
-							</span>
-						</Menu.Item>
-						{machines.length === 0 ? null : (
+		<>
+			{connected.map((row) => (
+				<HeldAhead key={row.machine} row={row} workspace={workspace} />
+			))}
+			<Menu.Root popup={popup}>
+				<Menu.Trigger
+					render={
+						<Button
+							data-hatchway-where={where.kind}
+							density="compact"
+							disabled={forNew.pending}
+							hierarchy="tertiary"
+							iconEnd={<KeyboardArrowDownIcon />}
+							iconStart={mark}
+							type="button"
+						/>
+					}
+				>
+					{closed}
+				</Menu.Trigger>
+				<Menu.Portal>
+					<Menu.Positioner align="end" side="top" sideOffset={4}>
+						<Menu.Popup data-hatchway-where-menu="">
+							<Menu.Item
+								aria-current={where.kind === "this-pi" ? "true" : undefined}
+								data-checked={where.kind === "this-pi" ? "" : undefined}
+								data-hatchway-where-item="this-pi"
+								endAdornment={where.kind === "this-pi" ? <CheckIcon /> : undefined}
+								icon={<ThisPiIcon size={16} />}
+								onClick={() => pick("this-pi")}
+							>
+								<span data-hatchway-where-text="">
+									<span data-hatchway-where-label="">{t("thisPi")}</span>
+								</span>
+							</Menu.Item>
+							{machines.length === 0 ? null : (
+								<Menu.Group>
+									<Menu.GroupLabel data-hatchway-where-group="">{t("whereConnected")}</Menu.GroupLabel>
+									{machines.map((row) => {
+										const Item = place.connected.has(row.machine) ? ConnectedItem : MachineItem;
+										return (
+											<Item
+												checked={where.kind === "machine" && where.machine === row.machine}
+												key={row.machine}
+												onPick={() => pick(row.machine)}
+												row={row}
+												workspace={workspace}
+											/>
+										);
+									})}
+								</Menu.Group>
+							)}
 							<Menu.Group>
-								<Menu.GroupLabel>{t("whereConnected")}</Menu.GroupLabel>
-								{machines.map((row) => {
-									const checked = where.kind === "machine" && where.machine === row.machine;
-									const offline = row.status === "unavailable";
-									return (
-										<Menu.Item
-											aria-current={checked ? "true" : undefined}
-											data-checked={checked ? "" : undefined}
-											data-hatchway-where-item={row.machine}
-											disabled={offline}
-											endAdornment={checked ? <CheckIcon /> : undefined}
-											icon={<MachineIcon />}
-											key={row.machine}
-											onClick={offline ? undefined : () => pick(row.machine)}
-										>
-											<span data-hatchway-where-text="">
-												<span data-hatchway-where-label="">{row.name}</span>
-												{offline ? <span data-hatchway-where-sub="">{t("whereOffline")}</span> : null}
-											</span>
-										</Menu.Item>
-									);
-								})}
+								<Menu.GroupLabel data-hatchway-where-group="">{t("whereNewSandbox")}</Menu.GroupLabel>
+								<Menu.Item
+									aria-current={where.kind === "hatchway" ? "true" : undefined}
+									data-checked={where.kind === "hatchway" ? "" : undefined}
+									data-hatchway-where-item="hatchway"
+									disabled={!hatchway}
+									endAdornment={where.kind === "hatchway" ? <CheckIcon /> : undefined}
+									icon={<SandboxIcon size={16} />}
+									onClick={hatchway && sandboxId !== undefined ? () => pick(sandboxId) : undefined}
+								>
+									<span data-hatchway-where-text="">
+										<span data-hatchway-where-label="">{t("whereHatchway")}</span>
+										<span data-hatchway-where-sub="">{hatchwaySub}</span>
+									</span>
+								</Menu.Item>
+								<Menu.Item
+									aria-current={where.kind === "railway" ? "true" : undefined}
+									data-checked={where.kind === "railway" ? "" : undefined}
+									data-hatchway-where-item="railway"
+									disabled={!railwayReady}
+									endAdornment={where.kind === "railway" ? <CheckIcon /> : undefined}
+									icon={<SandboxIcon size={16} />}
+									onClick={railwayReady && railwayId !== undefined ? () => pick(railwayId) : undefined}
+								>
+									<span data-hatchway-where-text="">
+										<span data-hatchway-where-label="">{t("whereRailway")}</span>
+										<span data-hatchway-where-sub="">{railwaySub}</span>
+									</span>
+								</Menu.Item>
 							</Menu.Group>
-						)}
-						<Menu.Group>
-							<Menu.GroupLabel>{t("whereNewSandbox")}</Menu.GroupLabel>
-							<Menu.Item
-								aria-current={where.kind === "hatchway" ? "true" : undefined}
-								data-checked={where.kind === "hatchway" ? "" : undefined}
-								data-hatchway-where-item="hatchway"
-								disabled={!hatchway}
-								endAdornment={where.kind === "hatchway" ? <CheckIcon /> : undefined}
-								icon={<SandboxIcon />}
-								onClick={hatchway && sandboxId !== undefined ? () => pick(sandboxId) : undefined}
-							>
-								<span data-hatchway-where-text="">
-									<span data-hatchway-where-label="">{t("whereHatchway")}</span>
-									<span data-hatchway-where-sub="">{hatchwaySub}</span>
-								</span>
-							</Menu.Item>
-							<Menu.Item
-								aria-current={where.kind === "railway" ? "true" : undefined}
-								data-checked={where.kind === "railway" ? "" : undefined}
-								data-hatchway-where-item="railway"
-								disabled={!railwayReady}
-								endAdornment={where.kind === "railway" ? <CheckIcon /> : undefined}
-								icon={<SandboxIcon />}
-								onClick={railwayReady && railwayId !== undefined ? () => pick(railwayId) : undefined}
-							>
-								<span data-hatchway-where-text="">
-									<span data-hatchway-where-label="">{t("whereRailway")}</span>
-									<span data-hatchway-where-sub="">{railwaySub}</span>
-								</span>
-							</Menu.Item>
-						</Menu.Group>
-					</Menu.Popup>
-				</Menu.Positioner>
-			</Menu.Portal>
-		</Menu.Root>
+						</Menu.Popup>
+					</Menu.Positioner>
+				</Menu.Portal>
+			</Menu.Root>
+		</>
 	);
 }

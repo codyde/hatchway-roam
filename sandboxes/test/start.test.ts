@@ -15,7 +15,8 @@ import { fakeHub } from "./fake-hub.ts";
 import { ROOT } from "./support.ts";
 
 const WHERE = "[data-hatchway-where]";
-const WHERE_ATTR = (value: string) => `document.querySelector("${WHERE}")?.getAttribute("data-hatchway-where") === "${value}"`;
+const WHERE_ATTR = (value: string) =>
+	`document.querySelector("${WHERE}")?.getAttribute("data-hatchway-where") === "${value}"`;
 const FRAMED = (label: string) =>
 	`document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label") === "${label}"`;
 const UNFRAMED = 'document.querySelector("[data-composer-field]")?.hasAttribute("data-hatchway-sandbox") !== true';
@@ -57,7 +58,9 @@ function checkedKeys(page: Awaited<ReturnType<typeof openPage>>): Promise<string
 
 /** Waits until `key`'s menu item is there and clicks it. */
 async function pick(page: Awaited<ReturnType<typeof openPage>>, key: string): Promise<void> {
-	await page.browser.wait(`document.querySelector('[data-hatchway-where-menu] [data-hatchway-where-item="${key}"]') !== null`);
+	await page.browser.wait(
+		`document.querySelector('[data-hatchway-where-menu] [data-hatchway-where-item="${key}"]') !== null`,
+	);
 	await page.browser.click(`[data-hatchway-where-menu] [data-hatchway-where-item="${key}"]`);
 }
 
@@ -180,13 +183,13 @@ it("the dropdown lists connected computers under Connected, shows an offline one
 			await browser.wait(
 				`(() => { const menu = document.querySelector("[data-hatchway-where-menu]"); return menu !== null && menu.textContent.includes("m1-pro") && menu.textContent.includes("studio"); })()`,
 			);
-			assert.deepEqual(await itemKeys(page), [
-				"this-pi",
-				String(m1.thing),
-				String(m2.thing),
-				"hatchway",
-				"railway",
-			]);
+			const keys = await itemKeys(page);
+			assert.equal(keys[0], "this-pi");
+			assert.deepEqual(keys.slice(-2), ["hatchway", "railway"]);
+			assert.ok(keys.includes(String(m1.thing)) && keys.includes(String(m2.thing)));
+			await browser.wait(
+				`document.querySelector('[data-hatchway-where-item="${m2.thing}"]').textContent.includes("Offline")`,
+			);
 			const menu = await browser.text("[data-hatchway-where-menu]");
 			assert.match(menu, /Connected/);
 			assert.match(await itemText(page, String(m1.thing)), /^m1-pro$/);

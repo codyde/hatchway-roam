@@ -1,22 +1,28 @@
 # Hatchway Sandboxes
 
-Sessions that work in a Hatchway sandbox of their own. A session started on **New sandbox** gets a sandbox at
-hatchway.run made for it at its first use, and its tools, files and terminals run there.
+Choose where a session works: this Mac, one of your connected computers, or a new sandbox at Hatchway or Railway. The
+agent's tools, files and terminals run there.
 
-## Starting a session in a sandbox
+## Choosing
 
-- Change where a session works to **New sandbox** in the composer's location picker, or pick it in a project's Session
-  defaults. The first message starts the agent; the sandbox is made at Hatchway, installed, and the session moves
-  onto it at `/root/work`. Nothing is made at Hatchway until then.
-- To start every new session this way, open **New sandbox**'s Settings and turn on **Use for new sessions**. It writes
-  the place's Session defaults (their location); the model, folder and sharing stay as they are, and **Session
-  defaults** there opens the rest.
+The dropdown beside Send on the start screen says where sessions started there will work:
 
-While a session's shown conversation works on a sandbox (or on New sandbox, before the box exists), its message box
-gets Hatchway's sandbox frame: a tinted border with corner marks, a soft glow and a tab reading `sandbox · <name>`.
+- **This Pi**: this Mac, in the project's folder or a scratch folder. The default.
+- **Connected**: your computers at Hatchway (`hatchway add`), and any SSH hosts and Radius machines. Offline ones can't be
+  chosen.
+- **New sandbox**: **Hatchway** or **Railway** (once linked at hatchway.run). Each session gets one of its own, made at its
+  first message and never before.
 
-This Mac must be signed in to Hatchway (`hatchway login`, or Hatchway Desktop). New sandbox's Settings says who it is
-signed in as.
+The choice stays for that place: it is the place's Session defaults' location, so everyone who starts sessions there
+starts with it. **This Pi** puts back what was there before. A folder picked in the sentence above the box wins for that
+one session. Away from this Mac, the message box gets a frame naming where the session works.
+
+This Mac must be signed in to Hatchway (`hatchway login`, or Hatchway Desktop).
+
+## Connected computers
+
+A session works directly on the computer, as the user Hatchway runs as there, with all that user may do. Its helper is
+kept in `~/.hatchway-roam` on that computer, put there when a session first works on it. Nothing listens on the network.
 
 ## Sleeping
 

@@ -6,3 +6,4 @@
 - A sandbox's Settings: its state at Hatchway in words, its size and runner, Nap or Wake, a link to hatchway.run, and Delete sandbox behind a question that says what is lost.
 - Hatchway Desktop's sandbox frame around a session's message box while its shown conversation works on a sandbox or on New sandbox: a tinted border with corner marks, a soft glow and a tab reading `sandbox · <name>` (from Pi Roam's information tokens, so it reads in Pi Roam's look and in every Hatchway Look theme; it adds no layout and respects reduced motion).
 - Hatchway's cube as the kinds' icon.
+- A dropdown for where a session works: this Mac, a connected computer, or a new Hatchway or Railway sandbox.

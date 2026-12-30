@@ -229,11 +229,11 @@ it("a session on a connected computer shows the machine frame, and its long name
 	const session = await sessionOnMachine(page, machine);
 	page.render(<SessionFrame session={session} />);
 	await page.screen.findByText("machine · m1-pro");
+	assert.equal(document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-kind"), "machine");
 	assert.equal(
-		document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-kind"),
+		document.querySelector("[data-hatchway-sandbox-tab]")?.getAttribute("data-hatchway-sandbox-tab-kind"),
 		"machine",
 	);
-	assert.equal(document.querySelector("[data-hatchway-sandbox-tab]")?.getAttribute("data-hatchway-sandbox-tab-kind"), "machine");
 	await settled();
 	const longName = "a-very-long-computer-name-".repeat(6);
 	await page.things.rename({ thing: machine, name: longName });
