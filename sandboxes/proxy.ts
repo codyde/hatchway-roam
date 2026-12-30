@@ -6,13 +6,13 @@
 // What it trusts: only an HTTP request whose `Host` is exactly `127.0.0.1:<its port>` (so a page elsewhere reaching
 // 127.0.0.1 by a DNS trick is refused). It adds nothing of Pi's or its own to what the sandbox's app sees: hop-by-hop
 // headers, `Host` (the app's own loopback address goes instead), incoming `x-forwarded-*`, `forwarded` and `x-real-ip`
-// are dropped, no `x-forwarded-*` is added, and cookies never cross either way: a browser's cookies for `127.0.0.1`
-// are per host, not per port, so Pi's own session cookie would go with them, and a cookie the sandbox set would reach
-// Pi's server. The app's own `Authorization` header passes untouched; the proxy adds no credential at all.
+// are dropped, no `x-forwarded-*` is added, and only the app's own cookies cross, kept apart from Pi's and every other
+// preview's (`proxy-headers.ts`). The app's own `Authorization` header passes untouched; the proxy adds no credential at all.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Tunnel, TunnelEvents } from "./hub.ts";
+import { cookieJar, type Ends, requestHeader, responseHeader } from "./proxy-headers.ts";
 
 /** Why a request couldn't go through, as the plain page says. */
 export type DownReason = "gone" | "offline" | "signed-out" | "nothing" | "failed";
@@ -51,12 +51,11 @@ const DROPPED_REQUEST: ReadonlySet<string> = new Set([
 	"transfer-encoding",
 	"upgrade",
 	"expect",
-	"cookie",
 	"forwarded",
 	"x-real-ip",
 ]);
 
-/** Response headers never passed to the browser (hop-by-hop, and cookies: see the file's head). */
+/** Response headers never passed to the browser: hop-by-hop. What changes in the others: `proxy-headers.ts`. */
 const DROPPED_RESPONSE: ReadonlySet<string> = new Set([
 	"connection",
 	"keep-alive",
@@ -67,7 +66,6 @@ const DROPPED_RESPONSE: ReadonlySet<string> = new Set([
 	"trailer",
 	"transfer-encoding",
 	"upgrade",
-	"set-cookie",
 ]);
 
 /** One end of a tunnel as a readable stream of bytes. */
@@ -463,6 +461,7 @@ export class PreviewProxy {
 	readonly #pool: TunnelPool;
 	readonly #server: Server;
 	readonly #key: string;
+	readonly #jar: string;
 	#port = 0;
 	#closed = false;
 
@@ -470,6 +469,7 @@ export class PreviewProxy {
 		this.#carry = carry;
 		this.#pool = pool;
 		this.#key = key;
+		this.#jar = cookieJar(key);
 		this.#server = createServer((req, res) => {
 			void this.#http(req, res).catch(() => {
 				if (!res.headersSent && !res.destroyed) {
@@ -505,6 +505,10 @@ export class PreviewProxy {
 	/** The address the browser opens. */
 	get url(): string {
 		return `http://127.0.0.1:${this.#port}/`;
+	}
+
+	#ends(): Ends {
+		return { jar: this.#jar, proxyPort: this.#port, appPort: this.#carry.port };
 	}
 
 	/** Stops listening and closes every tunnel of this preview. */
@@ -580,7 +584,8 @@ export class PreviewProxy {
 				const value = req.rawHeaders[i + 1] ?? "";
 				const lower = name.toLowerCase();
 				if (DROPPED_REQUEST.has(lower) || lower.startsWith("x-forwarded-")) continue;
-				head.push(`${lower}: ${value}`);
+				const kept = requestHeader(lower, value, this.#ends());
+				if (kept !== undefined) head.push(`${lower}: ${kept}`);
 			}
 			if (bodyMode === "chunked") head.push("transfer-encoding: chunked");
 			head.push("connection: keep-alive");
@@ -627,7 +632,8 @@ export class PreviewProxy {
 			for (const [name, value] of answer.headers) {
 				if (DROPPED_RESPONSE.has(name)) continue;
 				if ((chunked || untilClose) && name === "content-length") continue;
-				outHeaders.push([name, value]);
+				const kept = responseHeader(name, value, this.#ends());
+				if (kept !== undefined) outHeaders.push([name, kept]);
 			}
 			res.writeHead(status, answer.statusText, outHeaders);
 			if (!noBody) {
@@ -728,7 +734,8 @@ export class PreviewProxy {
 				const value = req.rawHeaders[i + 1] ?? "";
 				const lower = name.toLowerCase();
 				if (DROPPED_REQUEST.has(lower) || lower.startsWith("x-forwarded-")) continue;
-				lines.push(`${lower}: ${value}`);
+				const kept = requestHeader(lower, value, this.#ends());
+				if (kept !== undefined) lines.push(`${lower}: ${kept}`);
 			}
 			lines.push("connection: Upgrade");
 			lines.push(`upgrade: ${req.headers.upgrade ?? "websocket"}`);

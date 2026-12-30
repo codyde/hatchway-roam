@@ -65,7 +65,7 @@ export default defineFacet((host, self) => {
 	serveSandbox(host);
 	serveConnectedMachine(host);
 	serveSessionSandbox(host);
-	servePreviews(host, { hub });
+	servePreviews(host, { hub, door });
 	// Each connector is its own contributor: the registry keys a contribution by its plugin and object.
 	contribute(host, sandboxesPlugin.id("connector-new"), (object) => {
 		object.contribute(MachineHosts, newSandboxConnector(NewSandbox.name));

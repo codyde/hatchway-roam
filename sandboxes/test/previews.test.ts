@@ -222,7 +222,7 @@ function wsUpgrade(req: IncomingMessage, socket: import("node:stream").Duplex, _
 	socket.on("error", () => {});
 }
 
-it("opens a private preview, carries HTTP both ways (no cookie, no Pi headers), lists and closes it", async () => {
+it("opens a private preview, carries HTTP both ways (the app's own cookies only, no Pi headers), lists and closes it", async () => {
 	const { session, thing } = await sessionWithSandbox();
 	const app = await startApp((req, res, body) => {
 		if (req.url === "/stream") {
@@ -234,13 +234,18 @@ it("opens a private preview, carries HTTP both ways (no cookie, no Pi headers), 
 			}, 30);
 			return;
 		}
-		res.writeHead(200, { "content-type": "application/json", "set-cookie": "sid=from-app" });
+		res.writeHead(200, {
+			"content-type": "application/json",
+			"set-cookie": "sid=from-app; Path=/; Secure; HttpOnly; Domain=localhost",
+			"x-frame-options": "DENY",
+		});
 		res.end(
 			JSON.stringify({
 				method: req.method,
 				url: req.url,
 				host: req.headers.host,
 				cookie: req.headers.cookie ?? null,
+				origin: req.headers.origin ?? null,
 				forwarded: req.headers["x-forwarded-for"] ?? null,
 				xffHost: req.headers["x-forwarded-host"] ?? null,
 				realIp: req.headers["x-real-ip"] ?? null,
@@ -263,7 +268,13 @@ it("opens a private preview, carries HTTP both ways (no cookie, no Pi headers), 
 			headers: { cookie: "pi_session=secret", "x-forwarded-for": "9.9.9.9", "x-real-ip": "9.9.9.9" },
 		});
 		assert.equal(got.status, 200);
-		assert.equal(got.headers["set-cookie"], undefined, "a cookie the app set doesn't reach the browser");
+		const kept = String(got.headers["set-cookie"]);
+		assert.match(
+			kept,
+			/^hwp-[0-9a-f]{12}-sid=from-app; Path=\/; HttpOnly$/,
+			"the app's cookie, under a name of its own",
+		);
+		assert.equal(got.headers["x-frame-options"], undefined, "the person's own app shows beside the conversation");
 		const echoed = JSON.parse(got.body.toString("utf8"));
 		assert.equal(echoed.method, "GET");
 		assert.equal(echoed.url, "/hello?x=1");
@@ -281,6 +292,18 @@ it("opens a private preview, carries HTTP both ways (no cookie, no Pi headers), 
 		const echoedPost = JSON.parse(posted.body.toString("utf8"));
 		assert.equal(echoedPost.body, "a=1&b=2");
 		assert.equal(echoedPost.cookie, null, "a cross-site post carries no Pi cookie to the app");
+		assert.equal(echoedPost.origin, "https://evil.example", "another site's origin stays its own");
+		const own = await ask(proxyPort, "/post", {
+			method: "POST",
+			headers: {
+				cookie: `pi_session=secret; ${kept.split(";")[0]}; hwp-000000000000-other=x`,
+				origin: `http://127.0.0.1:${proxyPort}`,
+			},
+			body: "",
+		});
+		const echoedOwn = JSON.parse(own.body.toString("utf8"));
+		assert.equal(echoedOwn.cookie, "sid=from-app", "its own cookie comes back, and nobody else's");
+		assert.equal(echoedOwn.origin, `http://127.0.0.1:${app.port}`, "its own page is same-origin to the app");
 		const chunked = await ask(proxyPort, "/chunked", {
 			method: "POST",
 			headers: { "transfer-encoding": "chunked" },

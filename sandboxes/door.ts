@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { awaitWithContext, BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { PiEnvDaemons, Transport, TransportEvents } from "@earendil-works/pi-roam/v1/server";
-import type { Box, Hub, Tunnel } from "./hub.ts";
+import type { Box, Hub, Tunnel, TunnelEvents } from "./hub.ts";
 import { HubError } from "./hub-client.ts";
 
 /** Where door.py listens in a sandbox. */
@@ -14,6 +14,8 @@ export const DOOR_PORT = 47600;
 const DOOR_DIR = "$HOME/.hatchway-door";
 // A sandbox on Railway can take about 10 s to wake from a nap: the first byte gets a full minute.
 const FIRST_DATA_TIMEOUT_MS = 60_000;
+/** How long a box found ready is taken to be so by the next connection to one of its ports. */
+const READY_FOR_MS = 15_000;
 const PUT_TIMEOUT_MS = 60_000;
 const JOB_TIMEOUT_MS = 90_000;
 const GONE_MESSAGE = "This session's sandbox was deleted at Hatchway.";
@@ -46,6 +48,11 @@ export type DoorOptions = {
 export type Door = {
 	/** Installs the door, this server's secret and, when needed, the helper. Shared per box while it runs. */
 	prepare(box: string, context: Context): Promise<void>;
+	/**
+	 * A stream to 127.0.0.1:`port` inside `box`, so also to a server that listens on localhost only; rejects with a
+	 * HubError `refused` when nothing listens there.
+	 */
+	openPort(box: string, port: number, events: TunnelEvents, context: Context): Promise<Tunnel>;
 	/** A pi-env Transport through the door to `box`, with `token` as the daemon's token. */
 	open(box: string, token: string, events: TransportEvents, context: Context): Promise<Transport>;
 };
@@ -456,26 +463,94 @@ export function doorOf(options: DoorOptions): Door {
 		return transport;
 	};
 
+	/** Has `box` up with its door open: refused at once for one deleted or offline, woken when stopped. */
+	const ready = async (box: string, context: Context): Promise<void> => {
+		let found: Box | undefined;
+		let deleted = false;
+		try {
+			found = await hub.get(box, context);
+			deleted = found === undefined;
+		} catch (error) {
+			if (context.abortSignal?.aborted) throw abortReason(context.abortSignal);
+			if (error instanceof HubError && (error.kind === "offline" || error.kind === "signed-out")) throw error;
+			// A passing failure of the check leaves the stream to open as it always did.
+			found = undefined;
+		}
+		if (deleted) throw new HubError("not-found", GONE_MESSAGE);
+		if (found !== undefined && (found.facts.state === "stopped" || found.facts.state === "starting")) {
+			await wakeBox(box, context);
+			await prepare(box, context);
+		}
+		if (!prepared.has(box)) await prepare(box, context);
+		readyAt.set(box, Date.now());
+	};
+	/** When each box was last found ready: a page's many connections ask the hub once. */
+	const readyAt = new Map<string, number>();
+
+	/** One try at `port` through the door; `undefined` when the door itself didn't answer. */
+	const portOnce = async (
+		box: string,
+		port_: number,
+		events: TunnelEvents,
+		context: Context,
+	): Promise<Tunnel | undefined> => {
+		const answer = Promise.withResolvers<"ok" | "no" | "gone">();
+		let head = Buffer.alloc(0);
+		let open = false;
+		const tunnel = await hub
+			.tunnel(
+				box,
+				port,
+				{
+					data(chunk) {
+						if (open) return events.data(chunk);
+						head = Buffer.concat([head, chunk]);
+						const end = head.indexOf("\n");
+						if (end < 0) return;
+						const word = head.subarray(0, end).toString("latin1");
+						if (word !== "ok") return answer.resolve(word === "no" ? "no" : "gone");
+						open = true;
+						answer.resolve("ok");
+						const rest = head.subarray(end + 1);
+						if (rest.length > 0) events.data(rest);
+					},
+					end(reason) {
+						if (open) events.end(reason);
+						else answer.resolve("gone");
+					},
+				},
+				context,
+			)
+			.catch((error: unknown) => {
+				if (context.abortSignal?.aborted) throw abortReason(context.abortSignal);
+				if (error instanceof HubError && (error.kind === "signed-out" || error.kind === "limit")) throw error;
+				return undefined;
+			});
+		if (tunnel === undefined) return undefined;
+		tunnel.write(Buffer.from(`${secretFor(box).value} port ${port_}\n`, "utf8"));
+		const timer = setTimeout(() => answer.resolve("gone"), FIRST_DATA_TIMEOUT_MS);
+		const word = await answer.promise;
+		clearTimeout(timer);
+		if (word === "ok") return tunnel;
+		tunnel.close();
+		if (word === "no") throw new HubError("refused", `Nothing is listening on port ${port_}.`);
+		return undefined;
+	};
+
 	return {
 		prepare,
+		async openPort(box, wanted, events, context) {
+			if (Date.now() - (readyAt.get(box) ?? 0) > READY_FOR_MS) await ready(box, context);
+			const first = await portOnce(box, wanted, events, context);
+			if (first !== undefined) return first;
+			await ready(box, context);
+			await prepare(box, context);
+			const second = await portOnce(box, wanted, events, context);
+			if (second === undefined) throw new HubError("unreachable", "The sandbox's door didn't answer.");
+			return second;
+		},
 		async open(box, token, events, context) {
-			let found: Box | undefined;
-			let deleted = false;
-			try {
-				found = await hub.get(box, context);
-				deleted = found === undefined;
-			} catch (error) {
-				if (context.abortSignal?.aborted) throw abortReason(context.abortSignal);
-				if (error instanceof HubError && (error.kind === "offline" || error.kind === "signed-out")) throw error;
-				// A passing failure of the check leaves the stream to open as it always did.
-				found = undefined;
-			}
-			if (deleted) throw new HubError("not-found", GONE_MESSAGE);
-			if (found !== undefined && (found.facts.state === "stopped" || found.facts.state === "starting")) {
-				await wakeBox(box, context);
-				await prepare(box, context);
-			}
-			if (!prepared.has(box)) await prepare(box, context);
+			await ready(box, context);
 			let retried = false;
 			while (true) {
 				try {

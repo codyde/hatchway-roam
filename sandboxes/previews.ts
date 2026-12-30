@@ -63,6 +63,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server/ports";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { Sandbox, type SandboxId } from "./contract.ts";
+import type { Door } from "./door.ts";
 import { ArchiveWatch } from "./follow-sessions.ts";
 import { type ForwardRow, ForwardStore, serveForwardStore } from "./forward-store.ts";
 import type { Exposure, Hub } from "./hub.ts";
@@ -193,6 +194,7 @@ function sameOpener(a: Forward["opened"], b: Forward["opened"]): boolean {
 /** The previews' service for one life of the server object. */
 class Previews {
 	readonly #hub: Hub;
+	readonly #door: Door;
 	readonly #store: Reference<typeof ForwardStore>;
 	readonly #sandboxes: Reference<typeof SandboxStore>;
 	readonly #things: Reference<typeof Things>;
@@ -207,12 +209,14 @@ class Previews {
 	// `TunnelPool` is imported lazily through the proxy module's class to keep the constructor tidy.
 	constructor(deps: {
 		hub: Hub;
+		door: Door;
 		store: Reference<typeof ForwardStore>;
 		sandboxes: Reference<typeof SandboxStore>;
 		things: Reference<typeof Things>;
 		pool: TunnelPool;
 	}) {
 		this.#hub = deps.hub;
+		this.#door = deps.door;
 		this.#store = deps.store;
 		this.#sandboxes = deps.sandboxes;
 		this.#things = deps.things;
@@ -359,7 +363,7 @@ class Previews {
 		}
 		const carry: ProxyCarry = {
 			port: row.port,
-			open: (events, signal) => this.#hub.tunnel(row.box, row.port, events, withAbortSignal(signal, ctx)),
+			open: (events, signal) => this.#door.openPort(row.box, row.port, events, withAbortSignal(signal, ctx)),
 			why: async () => {
 				try {
 					const found = await this.#hub.get(row.box, ctx);
@@ -882,7 +886,10 @@ class Carried {
 }
 
 /** Serves the previews' store, service, carrier, requests and remotes on `host`. */
-export function servePreviews(host: FacetHost<PiRoamPrincipal>, deps: { readonly hub: Hub }): void {
+export function servePreviews(
+	host: FacetHost<PiRoamPrincipal>,
+	deps: { readonly hub: Hub; readonly door: Door },
+): void {
 	serveForwardStore(host);
 	contribute(host, sandboxesPlugin.id("public-request"), (self) => {
 		serveRequestTypes(self, [MakePublicRequest]);
@@ -893,7 +900,7 @@ export function servePreviews(host: FacetHost<PiRoamPrincipal>, deps: { readonly
 		const store = self.get(ForwardStore, {});
 		const sandboxes = self.get(SandboxStore, {});
 		const things = self.get(Things, {});
-		const service = new Previews({ hub: deps.hub, store, sandboxes, things, pool });
+		const service = new Previews({ hub: deps.hub, door: deps.door, store, sandboxes, things, pool });
 		const csp = self.writable<HttpContribution>({ csp: { "frame-src": [] } });
 		self.contribute(Http, csp);
 		service.setCsp(csp);

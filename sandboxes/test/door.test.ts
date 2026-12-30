@@ -188,7 +188,7 @@ test("door.py --check knows its version and a new door replaces an older one wit
 	let live: Socket | undefined;
 	try {
 		writeSecret(dir, "s1", secret);
-		const oldSource = DOOR_PY.replace(/^VERSION = 1$/m, "VERSION = 0");
+		const oldSource = DOOR_PY.replace(/^VERSION = 2$/m, "VERSION = 0");
 		assert.notEqual(oldSource, DOOR_PY);
 		writeFileSync(join(dir, "door.py"), oldSource, { mode: 0o600 });
 		old = startForegroundDoor(dir, port);
@@ -224,7 +224,7 @@ test("door.py --check knows its version and a new door replaces an older one wit
 		live.write("still\n");
 		await waitUntil(() => liveText.includes("echo:still\n"), "the old connection still works");
 		const checked = await tcpRequest(port, `${secret} check\n`);
-		assert.equal(checked.toString(), "door 1\n");
+		assert.equal(checked.toString(), "door 2\n");
 
 		live.destroy();
 		live = undefined;
@@ -271,7 +271,7 @@ test("door.py keeps 16 secrets, authenticates in constant time, times out the fi
 		const oldest = await tcpRequest(port, `${values[0]} check\n`);
 		assert.equal(oldest.length, 0);
 		const newest = await tcpRequest(port, `${values[17]} check\n`);
-		assert.equal(newest.toString(), "door 1\n");
+		assert.equal(newest.toString(), "door 2\n");
 		const left = readdirSync(join(dir, "secrets")).sort();
 		assert.equal(left.length, 16);
 		assert.ok(!left.includes("file-00"));
@@ -319,7 +319,7 @@ test("door.py keeps 16 secrets, authenticates in constant time, times out the fi
 		assert.equal(stillOpen, 32);
 		for (const socket of sockets) socket.destroy();
 		await waitUntilAsync(
-			async () => (await tcpRequest(capPort, `${values[17]} check\n`)).toString() === "door 1\n",
+			async () => (await tcpRequest(capPort, `${values[17]} check\n`)).toString() === "door 2\n",
 			"the cap frees after the pending connections close",
 		);
 	} finally {

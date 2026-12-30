@@ -4,10 +4,18 @@
 // another device can't open a 127.0.0.1 address: there it says so and offers the public link. Opened by itself the
 // first time an agent opens a preview while someone watches the session, and never again after it was closed.
 
+import { Button, IconButton, type IconButtonProps, Tooltip } from "@earendil-works/elanor-react";
 import { idOf, type RequestId, type ThingId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { type Forward, type ForwardId, ForwardsOn, PortsKind } from "@earendil-works/pi-roam/v1/ports";
 import {
+	CheckIcon,
+	ComputerIcon,
+	LinkIcon,
+	LockIcon,
+	OpenInNewIcon,
+	PublicIcon,
+	RefreshIcon,
 	useAction,
 	useHeldEach,
 	useMessages,
@@ -18,7 +26,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type SessionPartProps, type SidePartProps, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { Sandbox } from "./contract.ts";
 import { PreviewPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
@@ -119,7 +127,6 @@ export function PreviewPaneView({ session, conversation }: SidePartProps<undefin
 	const [width, setWidth] = useState<"desktop" | "phone">("desktop");
 	const [reloads, setReloads] = useState(0);
 	const [copied, setCopied] = useState<"none" | "done" | "failed">("none");
-	const [loaded, setLoaded] = useState(false);
 	const [refused, setRefused] = useState(false);
 	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const onMac = onThisMac();
@@ -135,11 +142,13 @@ export function PreviewPaneView({ session, conversation }: SidePartProps<undefin
 
 	const chosen = forwards.find((row) => row.forward === picked) ?? forwards[0];
 	const url = chosen?.url ?? null;
+	const isPublic = chosen?.public === true && chosen.publicUrl !== null;
+	// The address people take away: the public one while there is one. The frame always shows the private one.
+	const shown = isPublic ? chosen.publicUrl : url;
 
 	useEffect(() => {
 		// `reloads` remounts the frame: the load watch starts over.
 		void reloads;
-		setLoaded(false);
 		setRefused(false);
 		if (timer.current !== undefined) clearTimeout(timer.current);
 		if (url === null || !onMac) return;
@@ -203,107 +212,68 @@ export function PreviewPaneView({ session, conversation }: SidePartProps<undefin
 				</div>
 			) : null}
 			<div data-hatchway-preview-bar="">
-				<span data-hatchway-preview-address="" data-address={chosen?.forward}>
-					{url}
-				</span>
-			</div>
-			<div data-hatchway-preview-bar="">
-				<button
-					type="button"
+				<Act
 					data-hatchway-preview-reload=""
-					onClick={() => {
-						setReloads((n) => n + 1);
-					}}
+					icon={<RefreshIcon />}
+					label={t("previewReload")}
+					onClick={() => setReloads((n) => n + 1)}
+				/>
+				<span
+					data-address={chosen?.forward}
+					data-hatchway-preview-address=""
+					data-public-address={isPublic ? chosen?.forward : undefined}
 				>
-					{t("previewReload")}
-				</button>
-				{url === null ? null : (
-					<a
-						data-hatchway-preview-link=""
-						data-hatchway-preview-open=""
-						href={url}
-						target="_blank"
-						rel="noopener noreferrer"
-					>
-						{t("previewOpen")}
-					</a>
-				)}
-				<button
-					type="button"
+					{shown}
+				</span>
+				<Act
 					data-hatchway-preview-copy={chosen?.forward}
-					onClick={() => url !== null && void copy(url)}
-				>
-					{copied === "done" ? t("previewCopied") : t("previewCopy")}
-				</button>
-				<button
-					type="button"
-					data-hatchway-preview-width="desktop"
-					data-selected={width === "desktop" ? "" : undefined}
-					onClick={() => setWidth("desktop")}
-				>
-					{t("previewDesktop")}
-				</button>
-				<button
-					type="button"
-					data-hatchway-preview-width="phone"
-					data-selected={width === "phone" ? "" : undefined}
-					onClick={() => setWidth("phone")}
-				>
-					{t("previewPhone")}
-				</button>
+					icon={copied === "done" ? <CheckIcon /> : <LinkIcon />}
+					label={copied === "done" ? t("previewCopied") : t("previewCopy")}
+					onClick={() => shown !== null && void copy(shown)}
+				/>
+				{shown === null ? null : (
+					<Act
+						data-hatchway-preview-open=""
+						icon={<OpenInNewIcon />}
+						label={t("previewOpen")}
+						nativeButton={false}
+						// biome-ignore lint/a11y/useAnchorContent: the button draws its icon inside, and its label names it.
+						render={<a href={shown} rel="noopener noreferrer" target="_blank" />}
+					/>
+				)}
+				<Act
+					aria-pressed={width === "phone"}
+					data-hatchway-preview-width={width === "phone" ? "desktop" : "phone"}
+					icon={width === "phone" ? <ComputerIcon /> : <PhoneIcon />}
+					label={width === "phone" ? t("previewDesktop") : t("previewPhone")}
+					onClick={() => setWidth(width === "phone" ? "desktop" : "phone")}
+				/>
 			</div>
-			<div data-hatchway-preview-bar="">
-				{chosen === undefined ? null : chosen.public && chosen.publicUrl !== null ? (
-					<>
-						<span data-hatchway-preview-address="" data-public-address={chosen.forward}>
-							{chosen.publicUrl}
-						</span>
-						<button
-							type="button"
-							data-hatchway-preview-copy-public={chosen.forward}
-							onClick={() => chosen.publicUrl !== null && void copy(chosen.publicUrl)}
-						>
-							{copied === "done" ? t("previewCopied") : t("previewCopy")}
-						</button>
-						{manage === undefined ? null : (
-							<button
-								type="button"
-								data-hatchway-preview-private=""
-								disabled={action.pending}
-								onClick={() =>
-									void action.run((ctx) =>
-										manage.setPublic({ machine: machine!, forward: chosen.forward, public: false }, ctx),
-									)
-								}
-							>
-								{t("previewMakePrivate")}
-							</button>
-						)}
-						<span data-hatchway-preview-note="">{t("previewPublicNote")}</span>
-					</>
-				) : (
-					<>
-						{manage === undefined ? null : (
-							<button
-								type="button"
-								data-hatchway-preview-public=""
-								disabled={action.pending}
-								onClick={() =>
-									void action.run((ctx) =>
-										manage.setPublic({ machine: machine!, forward: chosen.forward, public: true }, ctx),
-									)
-								}
-							>
-								{t("previewMakePublic")}
-							</button>
-						)}
-						<span data-hatchway-preview-note="">{t("previewPrivateNote")}</span>
-					</>
+			<div data-hatchway-preview-share="">
+				<span data-hatchway-preview-note="">
+					{isPublic ? <PublicIcon size={16} /> : <LockIcon size={16} />}
+					{isPublic ? t("previewPublicNote") : t("previewPrivateNote")}
+				</span>
+				{manage === undefined || chosen === undefined ? null : (
+					<Button
+						data-hatchway-preview-private={isPublic ? "" : undefined}
+						data-hatchway-preview-public={isPublic ? undefined : ""}
+						density="compact"
+						disabled={action.pending}
+						hierarchy="tertiary"
+						onClick={() =>
+							void action.run((ctx) =>
+								manage.setPublic({ machine: machine!, forward: chosen.forward, public: !isPublic }, ctx),
+							)
+						}
+					>
+						{isPublic ? t("previewMakePrivate") : t("previewMakePublic")}
+					</Button>
 				)}
 			</div>
 			{copied === "failed" ? (
 				<span data-hatchway-preview-note="" data-copy-failed="">
-					{t("previewCopyFailed", chosen?.public && chosen.publicUrl !== null ? chosen.publicUrl : (url ?? ""))}
+					{t("previewCopyFailed", shown ?? "")}
 				</span>
 			) : null}
 			{action.error === undefined ? null : (
@@ -350,16 +320,52 @@ export function PreviewPaneView({ session, conversation }: SidePartProps<undefin
 							sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
 							referrerPolicy="no-referrer"
 							onLoad={() => {
-								setLoaded(true);
 								setRefused(false);
 								if (timer.current !== undefined) clearTimeout(timer.current);
 							}}
 						/>
 					</div>
-					{loaded ? null : <span data-hatchway-preview-note="">{t("previewReload")}…</span>}
 				</>
 			)}
 		</div>
+	);
+}
+
+/** Pi shares no phone icon with plugins (its icon package is not one they may import). */
+function PhoneIcon() {
+	return (
+		<svg
+			aria-hidden="true"
+			fill="none"
+			height="20"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			viewBox="0 0 20 20"
+			width="20"
+		>
+			<rect height="15" rx="2" width="9" x="5.5" y="2.5" />
+			<path d="M8.75 14.75h2.5" />
+		</svg>
+	);
+}
+
+/** One of the bar's buttons: an icon, its words in a tooltip. */
+function Act({
+	icon,
+	label,
+	...props
+}: { readonly icon: ReactElement; readonly label: string } & Omit<IconButtonProps, "children">) {
+	return (
+		<Tooltip.Root>
+			<Tooltip.Trigger render={<IconButton {...props} aria-label={label} density="compact" hierarchy="tertiary" />}>
+				{icon}
+			</Tooltip.Trigger>
+			<Tooltip.Portal>
+				<Tooltip.Positioner>
+					<Tooltip.Popup>{label}</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
 	);
 }
 

@@ -1,131 +1,139 @@
-/* The Preview pane: its previews, controls, address and the page in a frame. Blocks are data attributes of the
-   pane's, never Pi's classes. */
+/* The Preview pane: a bar as a browser's, a line on who can open the page, and the page filling the rest. Blocks are data
+ * attributes of the pane's own, never Pi's classes; colours and sizes are Pi's tokens. */
 
 [data-hatchway-preview] {
 	display: flex;
+	flex: 1 1 auto;
 	flex-direction: column;
-	gap: 8px;
-	height: 100%;
-	min-height: 0;
-	padding: 8px;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	block-size: 100%;
+	min-block-size: 0;
 	box-sizing: border-box;
+	padding: var(--semantic-dimension-space-padding-small);
 }
 
 [data-hatchway-preview-tabs] {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
+	flex: none;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	overflow-x: auto;
 }
 
 [data-hatchway-preview-tab] {
-	border: 1px solid var(--semantic-border, #ccc);
+	flex: none;
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
 	background: transparent;
-	color: inherit;
-	border-radius: 6px;
-	padding: 3px 8px;
-	font: inherit;
-	font-size: 12px;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 	cursor: pointer;
 }
 
 [data-hatchway-preview-tab][data-selected] {
-	border-color: var(--semantic-accent, #333);
-	font-weight: 600;
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+}
+
+[data-hatchway-preview-tab]:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
 }
 
 [data-hatchway-preview-bar] {
 	display: flex;
-	flex-wrap: wrap;
+	flex: none;
 	align-items: center;
-	gap: 6px;
+	gap: var(--semantic-dimension-space-gap-xx-small);
 }
 
-[data-hatchway-preview-bar] button,
-[data-hatchway-preview-bar] a[data-hatchway-preview-link] {
-	border: 1px solid var(--semantic-border, #ccc);
-	background: transparent;
-	color: inherit;
-	border-radius: 6px;
-	padding: 3px 8px;
-	font: inherit;
-	font-size: 12px;
-	text-decoration: none;
-	cursor: pointer;
-	line-height: 1.4;
-}
-
-[data-hatchway-preview-bar] button:disabled {
-	opacity: 0.5;
-	cursor: default;
-}
-
-[data-hatchway-preview-address] {
-	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-	font-size: 12px;
-	overflow-wrap: anywhere;
+[data-hatchway-preview-bar] > [data-hatchway-preview-address] {
+	flex: 1 1 0;
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-family: var(--semantic-font-family-code);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	-webkit-user-select: all;
 	user-select: all;
 }
 
+[data-hatchway-preview-share] {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+[data-hatchway-preview-share] :is([data-hatchway-preview-public], [data-hatchway-preview-private]) {
+	flex: none;
+	font: var(--semantic-typography-ui-tertiary);
+}
+
 [data-hatchway-preview-note] {
-	font-size: 12px;
-	color: var(--semantic-text-secondary, #666);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+[data-hatchway-preview-note] svg {
+	flex: none;
 }
 
 [data-hatchway-preview-frame-wrap] {
-	flex: 1 1 auto;
-	min-height: 0;
 	display: flex;
+	flex: 1 1 0;
 	justify-content: center;
-	overflow: auto;
-	border: 1px solid var(--semantic-border, #ddd);
-	border-radius: 8px;
-	background: #fff;
+	min-block-size: 0;
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
 }
 
-[data-hatchway-preview-frame-wrap][data-width="phone"] {
-	padding: 8px;
-	background: var(--semantic-surface, #f3f3f1);
-}
-
+/* A page that sets no colours of its own is drawn for white, whatever Pi's theme. */
 [data-hatchway-preview-frame] {
-	border: 0;
-	width: 100%;
-	height: 100%;
-	min-height: 240px;
 	display: block;
 	flex: 1 1 auto;
+	inline-size: 100%;
+	block-size: 100%;
+	border: 0;
 	background: #fff;
+	color-scheme: light;
 }
 
 [data-hatchway-preview-frame-wrap][data-width="phone"] [data-hatchway-preview-frame] {
-	width: 390px;
-	max-width: 100%;
-	flex: 0 0 390px;
-	border: 1px solid var(--semantic-border, #ccc);
-	border-radius: 12px;
+	flex: 0 1 390px;
+	border-inline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 }
 
 [data-hatchway-preview-refused],
 [data-hatchway-preview-other],
 [data-hatchway-preview-empty] {
 	display: flex;
+	flex: none;
 	flex-direction: column;
-	gap: 6px;
 	align-items: flex-start;
-	font-size: 13px;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 }
 
-[data-hatchway-preview-refused] h3,
-[data-hatchway-preview-other] h3,
-[data-hatchway-preview-empty] h3 {
+:is([data-hatchway-preview-refused], [data-hatchway-preview-other], [data-hatchway-preview-empty]) :is(h3, p) {
 	margin: 0;
-	font-size: 13px;
-	font-weight: 600;
+	font: inherit;
 }
 
-[data-hatchway-preview-refused] p,
-[data-hatchway-preview-other] p,
-[data-hatchway-preview-empty] p {
-	margin: 0;
-	color: var(--semantic-text-secondary, #666);
+:is([data-hatchway-preview-refused], [data-hatchway-preview-other], [data-hatchway-preview-empty]) h3 {
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
 }

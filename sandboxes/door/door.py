@@ -3,6 +3,7 @@
 #
 # Protocol (one line, then bytes):
 #   <secret> serve <token>   one `pi-env serve --token <token>` on the stream
+#   <secret> port <n>        "ok", then the bytes of localhost:<n> in the sandbox; "no" when nothing listens there
 #   <secret> put <bytes>     replace the helper with the next <bytes> bytes, kept by sha256
 #   <secret> check           "door <version>"; `--check` exits 0 only for this version
 #   <secret> retire          stop accepting; live connections keep running until they end
@@ -20,7 +21,7 @@ import sys
 import threading
 import time
 
-VERSION = 1
+VERSION = 2
 DEFAULT_PORT = 47600
 HOME = os.path.dirname(os.path.abspath(__file__))
 SECRETS = os.path.join(HOME, "secrets")
@@ -393,6 +394,62 @@ def serve_helper(conn, token):
             pass
 
 
+def splice_port(conn, port_text):
+    """A preview's bytes: a dev server often listens on localhost only, which the hub's own tunnel can't reach."""
+    try:
+        port = int(port_text)
+    except ValueError:
+        return
+    if port < 1 or port > 65535:
+        return
+    app = None
+    for host in ("127.0.0.1", "::1"):
+        try:
+            app = socket.create_connection((host, port), timeout=5.0)
+            break
+        except OSError:
+            continue
+    if app is None:
+        try:
+            conn.sendall(b"no\n")
+        except OSError:
+            pass
+        return
+    try:
+        app.settimeout(None)
+        app.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        set_keepalive(conn)
+        conn.sendall(b"ok\n")
+
+        def copy(source, target):
+            try:
+                while True:
+                    data = source.recv(65536)
+                    if not data:
+                        break
+                    target.sendall(data)
+            except OSError:
+                pass
+            try:
+                target.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+        up = threading.Thread(target=copy, args=(conn, app), daemon=True)
+        up.start()
+        copy(app, conn)
+        # The app is done: nothing it would answer is coming, so the caller's half ends too.
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        up.join(5.0)
+    except OSError:
+        pass
+    finally:
+        app.close()
+
+
 def handle_connection(conn):
     held = True
     try:
@@ -429,6 +486,9 @@ def handle_connection(conn):
             return
         if op == b"put" and len(parts) == 3:
             put_helper(conn, parts[2])
+            return
+        if op == b"port" and len(parts) == 3:
+            splice_port(conn, parts[2])
             return
         if op == b"serve" and len(parts) == 3:
             token = parts[2]
