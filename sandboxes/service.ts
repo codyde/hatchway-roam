@@ -22,6 +22,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
 	callerKey,
 	makeThing,
@@ -47,6 +48,7 @@ import {
 	type Provider,
 	Sandbox,
 	type SandboxId,
+	type WorkspaceThingId,
 } from "./contract.ts";
 import { ArchiveWatch } from "./follow-sessions.ts";
 import type { Box, Hub } from "./hub.ts";
@@ -64,6 +66,7 @@ import {
 } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 import { Relay, type Ticketed } from "./relay.ts";
+import { WorkspaceStore } from "./workspace-store.ts";
 
 /** The door into a sandbox, as this facet uses it: `open(box, token, events, context)` answers the pi-env stream. */
 export type Door = {
@@ -92,6 +95,7 @@ export type ServiceDeps = {
 	readonly postBox: PostBox;
 	readonly store: Reference<typeof SandboxStore>;
 	readonly machines: Reference<typeof MachineStore>;
+	readonly workspaces: Reference<typeof WorkspaceStore>;
 	readonly runtime: RegistryValue<ServerRuntime>;
 	readonly keep: RegistryValue<MachineKeep>;
 };
@@ -134,6 +138,7 @@ export function serveService(
 			postBox: deps.postBox,
 			store: self.get(SandboxStore, {}),
 			machines: self.get(MachineStore, {}),
+			workspaces: self.get(WorkspaceStore, {}),
 			runtime,
 			keep: self.registry(MachineConnections),
 		});
@@ -150,7 +155,7 @@ export function serveService(
 			await untilAborted(ctx);
 		});
 		return {
-			ensure: ({ session, provider }, ctx) => service.ensure(session, provider, ctx),
+			ensure: ({ session, provider, from }, ctx) => service.ensure(session, provider, from, ctx),
 			target: ({ machine, holder }, ctx) => service.target(machine, holder, ctx),
 			reach: ({ thing }, ctx) => service.reach(thing, ctx),
 			refresh: ({ thing }, ctx) => service.refresh(thing, ctx),
@@ -253,12 +258,20 @@ class SandboxHub {
 		return this.#deps.door.open(ticket.subject, token, events, scope);
 	}
 
-	/** Session `session`'s one sandbox, made once at `provider` on first use and resumed from the store after a restart. */
-	ensure(session: SessionId, provider: Provider, callerCtx: Ctx<PiRoamPrincipal>): Promise<EnsureAnswer> {
+	/**
+	 * Session `session`'s one sandbox, made once at `provider` on first use (a copy of Workspace thing `from`, when
+	 * given) and resumed from the store after a restart.
+	 */
+	ensure(
+		session: SessionId,
+		provider: Provider,
+		from: WorkspaceThingId | undefined,
+		callerCtx: Ctx<PiRoamPrincipal>,
+	): Promise<EnsureAnswer> {
 		if (this.#closed) return Promise.reject(new Error("hatchway-sandboxes: the server's sandboxes closed"));
 		let job = this.#jobs.get(session);
 		if (job === undefined) {
-			const started = this.#runEnsure(session, provider).finally(() => {
+			const started = this.#runEnsure(session, provider, from).finally(() => {
 				if (this.#jobs.get(session) === started) this.#jobs.delete(session);
 			});
 			// A job whose caller left goes on for the next caller; its failure is kept for whoever waits now.
@@ -269,17 +282,49 @@ class SandboxHub {
 		return awaitWithContext(job, callerCtx);
 	}
 
-	async #runEnsure(session: SessionId, provider: Provider): Promise<EnsureAnswer> {
+	async #runEnsure(session: SessionId, provider: Provider, from: WorkspaceThingId | undefined): Promise<EnsureAnswer> {
 		const ctx = await this.#live.promise;
 		ctx.abortSignal?.throwIfAborted();
+		let workspace = "";
+		if (from !== undefined) {
+			const facts = await this.#deps.workspaces.get({ thing: from }, ctx);
+			if (facts === null) throw new Error("hatchway-sandboxes: that workspace isn't known here");
+			workspace = facts.workspace;
+		}
 		const start = await this.#deps.store.start(
-			{ session, key: uuidv7(), name: `pi-${randomBytes(3).toString("hex")}`, provider },
+			{ session, key: uuidv7(), name: `pi-${randomBytes(3).toString("hex")}`, provider, workspace },
 			ctx,
 		);
 		let box: Box;
+		let repoDir = start.repoDir;
+		let syncError = start.syncError;
 		if (start.box === "") {
-			box = await this.#deps.hub.create({ name: start.name, key: start.key, provider: start.provider }, ctx);
-			await this.#deps.store.setBox({ session, box: box.id, name: box.name, facts: box.facts }, ctx);
+			if (start.workspace !== "") {
+				// A copy of the workspace's template, under the stored key: the same box on a retry.
+				const made = await this.#deps.hub.workspaceSandbox(
+					start.workspace,
+					{ name: start.name, key: start.key },
+					ctx,
+				);
+				box = made.box;
+				repoDir = made.repoDir;
+				syncError = made.syncError ?? "";
+				await this.#deps.store.setBox(
+					{
+						session,
+						box: box.id,
+						name: box.name,
+						facts: box.facts,
+						repoDir,
+						commit: made.commit ?? "",
+						syncError,
+					},
+					ctx,
+				);
+			} else {
+				box = await this.#deps.hub.create({ name: start.name, key: start.key, provider: start.provider }, ctx);
+				await this.#deps.store.setBox({ session, box: box.id, name: box.name, facts: box.facts }, ctx);
+			}
 		} else {
 			const found = await this.#boxAtHub(start.box, ctx);
 			if (found === undefined) {
@@ -306,15 +351,76 @@ class SandboxHub {
 			);
 			const thing = made.thing;
 			if (start.thing !== thing) await this.#deps.store.setThing({ session, thing }, ctx);
-			const folder = await this.#workFolder(things, session, thing, ctx);
+			// A session started from a workspace works in its repository folder; any other in the sandbox's work folder.
+			const folder =
+				start.workspace !== ""
+					? await this.#repoFolder(things, session, thing, repoDir, ctx)
+					: await this.#workFolder(things, session, thing, ctx);
 			if (!start.moved) {
 				await this.#moveMain(session, thing, folder, ctx);
 				await this.#deps.store.setMoved({ session }, ctx);
 			}
+			// A fast-forward that failed is a note for the agents, never an error of the start.
+			if (start.workspace !== "" && syncError !== "") await this.#noteSync(session, syncError, ctx);
 			this.#watch?.watch(session);
 			return { sandbox: thing, folder };
 		} finally {
 			things.release();
+		}
+	}
+
+	/**
+	 * The workspace's repository folder in the sandbox, placed: `repoDir` as the hub's answer named it (the sandbox's
+	 * home's `work` folder when the start row has none).
+	 */
+	async #repoFolder(
+		things: Reference<typeof Things>,
+		session: SessionId,
+		thing: SandboxId,
+		repoDir: string,
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<FolderPath> {
+		const host = await reachMachine(things, this.#deps.keep.value, session, thing, ctx);
+		if (host === undefined) throw new Error("hatchway-sandboxes: this session's sandbox can't be reached");
+		// The hub names the repository under `/root`, the box's home: the sandbox's own home spells it.
+		const relative =
+			repoDir === "/root" ? "" : repoDir.startsWith("/root/") ? repoDir.slice("/root/".length) : undefined;
+		const wanted = relative === undefined ? repoDir : relative === "" ? host.home : appendedPath(host.home, relative);
+		if (wanted === undefined) throw new Error("hatchway-sandboxes: the repository's folder isn't a full path");
+		const placed = await placedFolder(host.env, wanted, ctx);
+		if (!placed.ok) {
+			throw new Error(
+				`hatchway-sandboxes: couldn't find ${wanted} in the workspace's sandbox: ${placed.error.message}`,
+			);
+		}
+		return placed.value;
+	}
+
+	/** Leaves the agents a note about a fast-forward that failed: never an error, and the same one on a retry. */
+	async #noteSync(session: SessionId, why: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+		try {
+			const things = await ctx.get(Things, {});
+			try {
+				await makeThing(
+					things,
+					InstructionsKind,
+					{
+						workspace: session,
+						name: "Workspace sync",
+						input: {
+							text: `This sandbox is a copy of the workspace, but the newest changes of its repository couldn't be pulled in: ${why}`,
+						},
+						by: { kind: "plugin", plugin: sandboxesPlugin.name },
+						key: `${sandboxesPlugin.name}:${session}:workspace-sync`,
+					},
+					ctx,
+				);
+			} finally {
+				things.release();
+			}
+		} catch (error) {
+			if (ctx.abortSignal?.aborted === true) throw error;
+			reportError("hatchway-sandboxes: leaving the workspace sync note", error, ctx);
 		}
 	}
 

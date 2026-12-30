@@ -327,7 +327,6 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 				{ method: "GET", path: "/api/workspaces", timeoutMs: GET_TIMEOUT_MS },
 				context,
 			);
-			if (answer.status === 404 && codeOf(answer) === "workspaces_disabled") return [];
 			if (!answer.ok) throw errorFrom(answer);
 			if (!isRecord(answer.json) || !Array.isArray(answer.json.workspaces)) {
 				throw new HubError("unreachable", "Hatchway gave an unexpected answer.");

@@ -47,9 +47,13 @@ it("lists the account's workspaces as the hub gives them, and none when the hub 
 		assert.equal(fresh.step, "clone");
 		assert.equal(fresh.builtAt, null);
 
-		// A hub with workspaces off is no error: the list is simply empty.
+		// A hub with workspaces off is refused in its words, not an empty list.
 		fake.faults.workspacesDisabled = true;
-		assert.deepEqual(await hub.workspaces(context), []);
+		await assert.rejects(
+			hub.workspaces(context),
+			(error: unknown) =>
+				error instanceof HubError && error.kind === "refused" && /doesn't offer workspaces/.test(error.message),
+		);
 	} finally {
 		await fake.close();
 	}

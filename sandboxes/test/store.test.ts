@@ -106,6 +106,10 @@ it("reads a version 1 store as Hatchway starts and keeps the first provider used
 					box: "bx-1",
 					thing: "",
 					moved: false,
+					workspace: "",
+					repoDir: "",
+					commit: "",
+					syncError: "",
 				});
 				// A later use asks Railway: the stored start keeps its first provider and key.
 				const again = await store.start({ session, key: "key-3", name: "pi-cccccc", provider: "railway" }, context);

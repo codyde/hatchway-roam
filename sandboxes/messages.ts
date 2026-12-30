@@ -6,6 +6,8 @@ export const messages = sandboxesPlugin.messages({
 	en: {
 		newKind: "New sandbox",
 		railwayKind: "Railway sandbox",
+		workspaceKind: "Hatchway workspace",
+		tickWorkspaceEdit: "Rebuild the workspace",
 		machineKind: "Connected computer",
 		sandboxKind: "Sandbox",
 		tickEdit: "Manage the sandbox",
