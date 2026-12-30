@@ -531,7 +531,7 @@ it("make public derives a name from the session, handles a taken name, and make 
 			context,
 		);
 		assert.equal(madePublic.public, true);
-		assert.match(madePublic.publicUrl ?? "", /^https:\/\/sandbox-session-\d+\.[a-z]+\.run\/$/);
+		assert.match(madePublic.publicUrl ?? "", /^https:\/\/sandbox-session-\d+-[0-9a-f]{8}\.[a-z]+\.run\/$/);
 		assert.equal(running.fake.exposures.size, 1);
 		const exposure = [...running.fake.exposures.values()][0]!;
 		assert.equal(exposure.port, app.port);
@@ -539,7 +539,8 @@ it("make public derives a name from the session, handles a taken name, and make 
 		assert.equal(madePublic.publicUrl, `https://${exposure.hostname}/`);
 		assert.equal(one.public, false);
 
-		// A second session with the same name asks for the same label: the hub refuses, the carrier adds characters.
+		// The name of a second session's link is taken: the carrier draws another.
+		running.fake.names.refuse = 1;
 		const two = await openForward(second.thing, app.port, { session: second.session });
 		const alsoPublic = await (await carrier()).setPublic(
 			second.thing as never,
@@ -550,7 +551,7 @@ it("make public derives a name from the session, handles a taken name, and make 
 		const secondExposure = [...running.fake.exposures.values()].find((each) => each.id !== exposure.id);
 		assert.ok(secondExposure !== undefined);
 		assert.notEqual(secondExposure.name, exposure.name);
-		assert.match(secondExposure.name, new RegExp(`^${exposure.name}-[0-9a-f]{4}$`));
+		assert.match(secondExposure.name, /^sandbox-session-\d+-[0-9a-f]{8}$/);
 		assert.equal(two.public, false);
 
 		const hidden = await (await carrier()).setPublic(

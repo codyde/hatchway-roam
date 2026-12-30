@@ -458,7 +458,7 @@ class Previews {
 		};
 	}
 
-	/** A name for the exposure, from the session's name and the port, with a few random characters when taken. */
+	/** A name for the exposure, from the session's name and the port. */
 	async #baseLabel(session: SessionId, port: number, ctx: Ctx<PiRoamPrincipal>): Promise<string> {
 		let name = "";
 		try {
@@ -473,10 +473,18 @@ class Previews {
 		return exposureLabel(name, String(port));
 	}
 
-	/** Creates the hub exposure `name` public, adding a few characters when the name is taken or reserved. */
+	/**
+	 * Creates a public hub exposure named `base` and random characters: whoever has the link opens the page, so nobody
+	 * should come upon it by guessing. The name is drawn again when taken.
+	 */
 	async #createExposure(box: string, port: number, base: string, ctx: Ctx<PiRoamPrincipal>): Promise<Exposure> {
+		try {
+			await this.#door.sharePort(box, port, true, ctx);
+		} catch (error) {
+			throw this.#hubError(error);
+		}
 		for (let attempt = 0; ; attempt += 1) {
-			const name = attempt === 0 ? base : withSuffix(base, randomBytes(2).toString("hex"));
+			const name = withSuffix(base, randomBytes(4).toString("hex"));
 			try {
 				return await this.#hub.createExposure({ box, port, name, visibility: "public", key: uuidv7() }, ctx);
 			} catch (error) {
@@ -489,8 +497,17 @@ class Previews {
 		}
 	}
 
+	/** Ends `row`'s share in a sandbox that is up; one that isn't is left asleep: without an exposure nothing reaches it. */
+	async #unshare(row: Pick<ForwardRow, "box" | "port">, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+		try {
+			const found = await this.#hub.get(row.box, ctx);
+			if (found?.facts.state === "running") await this.#door.sharePort(row.box, row.port, false, ctx);
+		} catch {}
+	}
+
 	/** Deletes the hub exposure; one already gone is fine. */
-	async #takeDown(exposure: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	async #takeDown(exposure: string, ctx: Ctx<PiRoamPrincipal>, row: Pick<ForwardRow, "box" | "port">): Promise<void> {
+		await this.#unshare(row, ctx);
 		try {
 			await this.#hub.removeExposure(exposure, ctx);
 		} catch (error) {
@@ -626,7 +643,7 @@ class Previews {
 				exposureId = made.id;
 				publicUrl = made.url ?? `https://${made.hostname}/`;
 			} else if (!wantsPublic && isPublic) {
-				if (exposureId !== "") await this.#takeDown(exposureId, ctx);
+				if (exposureId !== "") await this.#takeDown(exposureId, ctx, { box: sandbox.box, port: request.port });
 				isPublic = false;
 				exposureId = "";
 				publicUrl = null;
@@ -651,7 +668,7 @@ class Previews {
 				this.#watch?.watch(row.session);
 				row = await this.#ensureProxy(row, ctx);
 			} catch (error) {
-				if (made !== undefined) await this.#takeDown(made.id, ctx).catch(() => {});
+				if (made !== undefined) await this.#takeDown(made.id, ctx, row).catch(() => {});
 				throw error;
 			}
 			if (wantsPublic && request.opened.kind === "agent" && !row.public) {
@@ -703,7 +720,7 @@ class Previews {
 					return forwardOf(updated, this.#proxies.get(keyOf(machine, updated.forward))?.url ?? null);
 				}
 			} else if (row.public || row.exposure !== "") {
-				if (row.exposure !== "") await this.#takeDown(row.exposure, ctx);
+				if (row.exposure !== "") await this.#takeDown(row.exposure, ctx, row);
 				const updated: ForwardRow = { ...row, public: false, publicUrl: null, exposure: "", request: "" };
 				await this.#store.put(updated, ctx);
 				await this.#publish(machine, ctx);
@@ -729,7 +746,7 @@ class Previews {
 				this.#pool.closeKey(key);
 			}
 			// The private proxy is gone; a hub that refuses to take the public link down says so.
-			if (row.exposure !== "") await this.#takeDown(row.exposure, ctx);
+			if (row.exposure !== "") await this.#takeDown(row.exposure, ctx, row);
 			await this.#store.remove({ machine, forward }, ctx);
 			await this.#publish(machine, ctx);
 		});
@@ -753,7 +770,7 @@ class Previews {
 			}
 			if (row.exposure !== "") {
 				try {
-					await this.#takeDown(row.exposure, ctx);
+					await this.#takeDown(row.exposure, ctx, row);
 				} catch (error) {
 					if (ctx.abortSignal?.aborted !== true) {
 						reportError(`hatchway-sandboxes: taking down the public link of port ${row.port}`, error, ctx);
@@ -837,7 +854,7 @@ class Previews {
 			}
 			if (row.exposure !== "") {
 				try {
-					await this.#takeDown(row.exposure, ctx);
+					await this.#takeDown(row.exposure, ctx, row);
 				} catch (error) {
 					if (ctx.abortSignal?.aborted !== true) {
 						reportError(`hatchway-sandboxes: taking down the public link of port ${row.port}`, error, ctx);

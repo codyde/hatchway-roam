@@ -53,6 +53,8 @@ export type Door = {
 	 * HubError `refused` when nothing listens there.
 	 */
 	openPort(box: string, port: number, events: TunnelEvents, context: Context): Promise<Tunnel>;
+	/** Whether public links to `port` also reach a server on localhost only (door.py's shares). */
+	sharePort(box: string, port: number, on: boolean, context: Context): Promise<void>;
 	/** A pi-env Transport through the door to `box`, with `token` as the daemon's token. */
 	open(box: string, token: string, events: TransportEvents, context: Context): Promise<Transport>;
 };
@@ -487,9 +489,10 @@ export function doorOf(options: DoorOptions): Door {
 	/** When each box was last found ready: a page's many connections ask the hub once. */
 	const readyAt = new Map<string, number>();
 
-	/** One try at `port` through the door; `undefined` when the door itself didn't answer. */
+	/** One try at `order` (door.py's words) for a port through the door; `undefined` when the door itself didn't answer. */
 	const portOnce = async (
 		box: string,
+		order: "port" | "share" | "unshare",
 		port_: number,
 		events: TunnelEvents,
 		context: Context,
@@ -527,7 +530,7 @@ export function doorOf(options: DoorOptions): Door {
 				return undefined;
 			});
 		if (tunnel === undefined) return undefined;
-		tunnel.write(Buffer.from(`${secretFor(box).value} port ${port_}\n`, "utf8"));
+		tunnel.write(Buffer.from(`${secretFor(box).value} ${order} ${port_}\n`, "utf8"));
 		const timer = setTimeout(() => answer.resolve("gone"), FIRST_DATA_TIMEOUT_MS);
 		const word = await answer.promise;
 		clearTimeout(timer);
@@ -537,17 +540,31 @@ export function doorOf(options: DoorOptions): Door {
 		return undefined;
 	};
 
+	const orderPort = async (
+		box: string,
+		order: "port" | "share" | "unshare",
+		wanted: number,
+		events: TunnelEvents,
+		context: Context,
+	): Promise<Tunnel> => {
+		if (Date.now() - (readyAt.get(box) ?? 0) > READY_FOR_MS) await ready(box, context);
+		const first = await portOnce(box, order, wanted, events, context);
+		if (first !== undefined) return first;
+		await ready(box, context);
+		await prepare(box, context);
+		const second = await portOnce(box, order, wanted, events, context);
+		if (second === undefined) throw new HubError("unreachable", "The sandbox's door didn't answer.");
+		return second;
+	};
+
 	return {
 		prepare,
 		async openPort(box, wanted, events, context) {
-			if (Date.now() - (readyAt.get(box) ?? 0) > READY_FOR_MS) await ready(box, context);
-			const first = await portOnce(box, wanted, events, context);
-			if (first !== undefined) return first;
-			await ready(box, context);
-			await prepare(box, context);
-			const second = await portOnce(box, wanted, events, context);
-			if (second === undefined) throw new HubError("unreachable", "The sandbox's door didn't answer.");
-			return second;
+			return orderPort(box, "port", wanted, events, context);
+		},
+		async sharePort(box, wanted, on, context) {
+			const tunnel = await orderPort(box, on ? "share" : "unshare", wanted, { data() {}, end() {} }, context);
+			tunnel.close();
 		},
 		async open(box, token, events, context) {
 			await ready(box, context);

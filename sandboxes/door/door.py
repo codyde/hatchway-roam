@@ -4,6 +4,7 @@
 # Protocol (one line, then bytes):
 #   <secret> serve <token>   one `pi-env serve --token <token>` on the stream
 #   <secret> port <n>        "ok", then the bytes of localhost:<n> in the sandbox; "no" when nothing listens there
+#   <secret> share <n>       also answer on the sandbox's network address for a server on localhost:<n>; unshare ends it
 #   <secret> put <bytes>     replace the helper with the next <bytes> bytes, kept by sha256
 #   <secret> check           "door <version>"; `--check` exits 0 only for this version
 #   <secret> retire          stop accepting; live connections keep running until they end
@@ -27,6 +28,7 @@ HOME = os.path.dirname(os.path.abspath(__file__))
 SECRETS = os.path.join(HOME, "secrets")
 HELPERS = os.path.join(HOME, "helpers")
 HELPER_POINTER = os.path.join(HOME, "helper")
+SHARES = os.path.join(HOME, "shares")
 LOG = os.path.join(HOME, "door.log")
 PIDFILE = os.path.join(HOME, "door.pid")
 LOCKFILE = os.path.join(HOME, "door.lock")
@@ -50,6 +52,9 @@ _pending_lock = threading.Lock()
 _pending = [0]
 _listener = [None]
 _retiring = threading.Event()
+_shares_lock = threading.Lock()
+_shares_changed = threading.Event()
+_bridges = {}
 
 
 def log(message):
@@ -289,6 +294,8 @@ def serve_helper(conn, token):
             cwd=os.path.expanduser("~"),
             close_fds=True,
             start_new_session=True,
+            # Vite refuses hosts it doesn't know; a public link's is the hub's.
+            env={"__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS": ".hatchway.run", **os.environ},
         )
     except Exception as error:
         log_limited("helper didn't start: %s" % (str(error)[:120],))
@@ -394,6 +401,15 @@ def serve_helper(conn, token):
             pass
 
 
+def connect_local(port):
+    for host in ("127.0.0.1", "::1"):
+        try:
+            return socket.create_connection((host, port), timeout=5.0)
+        except OSError:
+            continue
+    return None
+
+
 def splice_port(conn, port_text):
     """A preview's bytes: a dev server often listens on localhost only, which the hub's own tunnel can't reach."""
     try:
@@ -402,24 +418,27 @@ def splice_port(conn, port_text):
         return
     if port < 1 or port > 65535:
         return
-    app = None
-    for host in ("127.0.0.1", "::1"):
-        try:
-            app = socket.create_connection((host, port), timeout=5.0)
-            break
-        except OSError:
-            continue
+    app = connect_local(port)
     if app is None:
         try:
             conn.sendall(b"no\n")
         except OSError:
             pass
         return
+    set_keepalive(conn)
+    try:
+        conn.sendall(b"ok\n")
+    except OSError:
+        app.close()
+        return
+    splice(conn, app)
+
+
+def splice(conn, app):
+    """Carries bytes between two sockets until the app's side ends, then ends both."""
     try:
         app.settimeout(None)
         app.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        set_keepalive(conn)
-        conn.sendall(b"ok\n")
 
         def copy(source, target):
             try:
@@ -448,6 +467,131 @@ def splice_port(conn, port_text):
         pass
     finally:
         app.close()
+
+
+# Shares: the hub's public links dial the sandbox's network address, where a server on localhost doesn't answer. For a
+# shared port the door listens there itself and carries to localhost, but only while the app listens on localhost alone:
+# an app that stops, or listens everywhere, gets the port to itself again.
+
+
+def load_shares():
+    try:
+        with open(SHARES, encoding="ascii") as file:
+            return {int(line) for line in file.read().split() if line.isdigit()}
+    except (OSError, ValueError):
+        return set()
+
+
+def set_share(port_text, on):
+    try:
+        port = int(port_text)
+    except ValueError:
+        return False
+    if port < 1 or port > 65535:
+        return False
+    with _shares_lock:
+        shares = load_shares()
+        if on:
+            shares.add(port)
+        else:
+            shares.discard(port)
+        partial = SHARES + ".new"
+        with open(partial, "w", encoding="ascii") as file:
+            file.write("".join("%d\n" % one for one in sorted(shares)))
+        os.replace(partial, SHARES)
+    _shares_changed.set()
+    return True
+
+
+def loopback_only():
+    """The ports with a listener on localhost and none elsewhere, from Linux's own tables."""
+    local, wide = set(), set()
+    for name in ("tcp", "tcp6"):
+        try:
+            with open("/proc/net/" + name, encoding="ascii") as file:
+                rows = file.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            cells = row.split()
+            if len(cells) < 4 or cells[3] != "0A":
+                continue
+            address, port = cells[1].rsplit(":", 1)
+            number = int(port, 16)
+            if number in _bridges and address == _bridges[number][1]:
+                continue
+            on_loopback = address.endswith("7F") if name == "tcp" else address == "0" * 24 + "01000000"
+            (local if on_loopback else wide).add(number)
+    return local - wide
+
+
+def network_address():
+    """The sandbox's own address; no packet is sent to find it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_socket:
+        probe_socket.connect(("192.0.2.1", 9))
+        return probe_socket.getsockname()[0]
+
+
+def open_bridge(port):
+    address = network_address()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((address, port))
+        listener.listen(64)
+    except OSError:
+        listener.close()
+        raise
+    # As /proc/net/tcp writes it: the four bytes in the machine's order.
+    _bridges[port] = (listener, "%08X" % int.from_bytes(socket.inet_aton(address), sys.byteorder))
+
+    def carry(conn):
+        try:
+            app = connect_local(port)
+            if app is not None:
+                set_keepalive(conn)
+                splice(conn, app)
+        finally:
+            conn.close()
+
+    def accept():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=carry, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+
+
+def close_bridge(port):
+    listener, _ = _bridges.pop(port)
+    try:
+        # Ends the waiting accept too, which holds the port otherwise.
+        listener.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    listener.close()
+
+
+def watch_shares():
+    while not _retiring.is_set():
+        try:
+            shares = load_shares()
+            wanted = shares & loopback_only() if shares else set()
+            for port in list(_bridges):
+                if port not in wanted:
+                    close_bridge(port)
+            for port in wanted:
+                if port not in _bridges:
+                    open_bridge(port)
+        except Exception as error:
+            log_limited("a share failed: %s" % (str(error)[:120],))
+        _shares_changed.wait(1.0 if load_shares() else 30.0)
+        _shares_changed.clear()
+    for port in list(_bridges):
+        close_bridge(port)
 
 
 def handle_connection(conn):
@@ -483,12 +627,16 @@ def handle_connection(conn):
             except OSError:
                 pass
             _retiring.set()
+            _shares_changed.set()
             return
         if op == b"put" and len(parts) == 3:
             put_helper(conn, parts[2])
             return
         if op == b"port" and len(parts) == 3:
             splice_port(conn, parts[2])
+            return
+        if op in (b"share", b"unshare") and len(parts) == 3:
+            conn.sendall(b"ok\n" if set_share(parts[2], op == b"share") else b"no\n")
             return
         if op == b"serve" and len(parts) == 3:
             token = parts[2]
@@ -632,6 +780,7 @@ def remove_pid():
 def serve_loop(listener, port):
     _listener[0] = listener
     try:
+        threading.Thread(target=watch_shares, daemon=True).start()
         while not _retiring.is_set():
             try:
                 conn, _addr = listener.accept()

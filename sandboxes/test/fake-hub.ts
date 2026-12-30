@@ -147,6 +147,8 @@ export type FakeHub = {
 	tunnels(): number;
 	/** The exposures the hub keeps, by id. */
 	readonly exposures: ReadonlyMap<string, FakeExposure>;
+	/** How many exposure names to refuse as taken. */
+	readonly names: { refuse: number };
 	close(): Promise<void>;
 };
 
@@ -213,6 +215,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const openTunnels = new Set<Tunnel>();
 	const hanging = new Set<Socket>();
 	const children = new Set<() => void>();
+	/** How many exposure names to refuse as taken. */
+	const names = { refuse: 0 };
 	const exposures = new Map<string, FakeExposure>();
 	const exposureKeys = new Map<string, { readonly hash: string; readonly status: number; readonly body: string }>();
 	let nextExposure = 0;
@@ -1004,7 +1008,9 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			}
 			const label = wanted.trim().toLowerCase();
 			const hostname = `${label}.hatchway.run`;
-			if ([...exposures.values()].some((e) => e.hostname === hostname)) {
+			const refused = names.refuse > 0;
+			if (refused) names.refuse -= 1;
+			if (refused || [...exposures.values()].some((e) => e.hostname === hostname)) {
 				finish(
 					409,
 					JSON.stringify({
@@ -1464,6 +1470,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		boxes,
 		createBodies,
 		exposures,
+		names,
 		railway,
 		machines,
 		addMachine,

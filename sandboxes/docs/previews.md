@@ -91,3 +91,10 @@ Hub: `GET /api/exposures`, `POST`, `PATCH /api/exposures/:id` `{ port?, visibili
 - The pane's frame-refused and another-device paths are not covered by an automated page test (the frame one is a
   3 s load timeout; the other device needs a non-loopback page address).
 - Connected computers and This Pi have no carrier: their ports don't forward through this plugin.
+
+## Public links and localhost
+
+The hub dials the sandbox's network address, where a dev server on localhost doesn't answer. While a port is public,
+`door.py` listens there for it and carries to localhost, only as long as the app itself listens on localhost alone. A
+link's name ends in eight random characters, so nobody finds it by guessing; anyone who has it can open it. Vite is told
+to accept `.hatchway.run` hosts through the environment of the agent's commands.
