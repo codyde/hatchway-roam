@@ -6,6 +6,7 @@
 // before it.
 
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type {
 	Connection,
 	ConnectionFetch,
@@ -17,15 +18,15 @@ import type {
 } from "@earendil-works/pi-roam/v1/worker";
 import type { MachineProcess, MachineProcessOptions } from "@earendil-works/pi-roam/v1/worker/environments";
 import type { HarnessLocation } from "@earendil-works/pi-roam/v1/worker/harness";
-import type { SandboxId } from "./contract.ts";
+import type { Provider } from "./contract.ts";
 import { idleConnection } from "./idle.ts";
 import { type EnsureAnswer, filesOf, type RelayTarget } from "./own.ts";
 import { relayed } from "./relayed.ts";
 
 /** How a machine's target is found, what `ensure` answers, and the classes connections are made with. */
 export type SandboxConnecting = {
-	readonly lookup: (machine: SandboxId, workspace: WorkspaceId, context: Context) => Promise<RelayTarget>;
-	readonly ensure: (context: Context) => Promise<EnsureAnswer>;
+	readonly lookup: (machine: MachineId, workspace: WorkspaceId, context: Context) => Promise<RelayTarget>;
+	readonly ensure: (provider: Provider, context: Context) => Promise<EnsureAnswer>;
 	readonly Connection: typeof Connection;
 	readonly RemoteExecutionEnv: typeof RemoteExecutionEnv;
 	readonly openProcess: typeof openProcess;
@@ -35,25 +36,25 @@ export type SandboxConnecting = {
 /** A sandbox's connection on this worker, the target it was made for, and its fetch. */
 type Kept = { readonly target: RelayTarget; readonly connection: Connection; readonly http: ConnectionFetch };
 
-/** The worker's sandbox connections, one per Sandbox thing, for the entry's object's life. */
+/** The worker's machine connections, one per machine, for the entry's object's life. */
 export class SandboxConnections {
 	readonly #connecting: SandboxConnecting;
-	readonly #kept = new Map<SandboxId, Kept>();
+	readonly #kept = new Map<MachineId, Kept>();
 	#closed = false;
 
 	constructor(connecting: SandboxConnecting) {
 		this.#connecting = connecting;
 	}
 
-	/** Session `session`'s one sandbox and folder (`SessionSandbox.ensure`), as the server answers now. */
-	ensure(context: Context): Promise<EnsureAnswer> {
+	/** Session `session`'s one sandbox and folder (`SessionSandbox.ensure`), made at `provider` on first use. */
+	ensure(provider: Provider, context: Context): Promise<EnsureAnswer> {
 		if (this.#closed) return Promise.reject(new Error("hatchway-sandboxes: the worker's sandbox connections closed"));
-		return this.#connecting.ensure(context);
+		return this.#connecting.ensure(provider, context);
 	}
 
 	/** The environment at `location` on Sandbox thing `machine`, held in `workspace`, on its current connection. */
 	async env(
-		machine: SandboxId,
+		machine: MachineId,
 		workspace: WorkspaceId,
 		location: HarnessLocation,
 		context: Context,
@@ -64,7 +65,7 @@ export class SandboxConnections {
 
 	/** A program started at `location` on Sandbox thing `machine`, held in `workspace`, on its current connection. */
 	async process(
-		machine: SandboxId,
+		machine: MachineId,
 		workspace: WorkspaceId,
 		location: HarnessLocation,
 		options: MachineProcessOptions,
@@ -76,7 +77,7 @@ export class SandboxConnections {
 
 	/** An HTTP request sent from Sandbox thing `machine`, held in `workspace`, over its current connection. */
 	async fetch(
-		machine: SandboxId,
+		machine: MachineId,
 		workspace: WorkspaceId,
 		input: string | URL | Request,
 		init: RequestInit | undefined,
@@ -87,7 +88,7 @@ export class SandboxConnections {
 	}
 
 	/** What Sandbox thing `machine`'s daemon, held in `workspace`, said in its `hello`, on its current connection. */
-	async info(machine: SandboxId, workspace: WorkspaceId, context: Context): Promise<RemoteInfo> {
+	async info(machine: MachineId, workspace: WorkspaceId, context: Context): Promise<RemoteInfo> {
 		const { connection } = await this.#connected(machine, workspace, context);
 		return connection.info(context.abortSignal);
 	}
@@ -100,7 +101,7 @@ export class SandboxConnections {
 	}
 
 	/** Sandbox thing `machine`'s connection for the target the server answers now. */
-	async #connected(machine: SandboxId, workspace: WorkspaceId, context: Context): Promise<Kept> {
+	async #connected(machine: MachineId, workspace: WorkspaceId, context: Context): Promise<Kept> {
 		const target = await this.#connecting.lookup(machine, workspace, context);
 		// Closed while the lookup waited: a connection made now would outlive its owner.
 		if (this.#closed) throw new Error("hatchway-sandboxes: the worker's sandbox connections closed");
@@ -108,7 +109,7 @@ export class SandboxConnections {
 	}
 
 	/** Sandbox thing `machine`'s kept connection while made for `target`, else a new one replacing it. */
-	#connectionFor(machine: SandboxId, target: RelayTarget): Kept {
+	#connectionFor(machine: MachineId, target: RelayTarget): Kept {
 		const kept = this.#kept.get(machine);
 		if (kept !== undefined && kept.target.socket === target.socket && kept.target.ticket === target.ticket)
 			return kept;

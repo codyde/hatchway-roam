@@ -4,6 +4,7 @@
 import {
 	bool,
 	eq,
+	evolveTable,
 	type FacetHost,
 	json,
 	type PiRoamPrincipal,
@@ -11,12 +12,12 @@ import {
 	SessionId,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { BoxFacts, type SandboxId } from "./contract.ts";
+import { BoxFacts, type Provider, type SandboxId } from "./contract.ts";
 import { type SandboxRow, SandboxStore, type StartRow } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
-/** One row per session starting a sandbox: its idempotency key and name, its box and Sandbox thing once known. */
-const Starts = sandboxesPlugin.table("starts", {
+/** Version 1's start row: no provider was recorded, so every resumed start asked Hatchway. */
+export const StartsV1 = sandboxesPlugin.table("starts", {
 	version: 1,
 	columns: {
 		session: SessionId,
@@ -28,6 +29,9 @@ const Starts = sandboxesPlugin.table("starts", {
 	},
 	key: ["session"],
 });
+
+/** One row per session starting a sandbox: its provider, idempotency key and name, its box and Sandbox thing once known. */
+const Starts = evolveTable(StartsV1, (t) => t.add("provider", str({ default: "hatchway" })));
 
 /** One row per sandbox: its hub box id and name, the session it serves, its Sandbox thing once made, its facts. */
 const Boxes = sandboxesPlugin.table("sandboxes", {
@@ -68,15 +72,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		);
 		return {
 			boxes: queries,
-			start: ({ session, key, name }, ctx) =>
+			start: ({ session, key, name, provider }, ctx) =>
 				self.tx(async (tx) => {
 					const found = await tx.get(starts, { session });
-					if (found !== undefined) return found;
-					const row: StartRow = { session, key, name, box: "", thing: "", moved: false };
+					if (found !== undefined) return rowOf(found);
+					const row = { session, key, name, provider, box: "", thing: "", moved: false };
 					tx.put(starts, row);
 					return row;
 				}, ctx),
-			startOf: ({ session }, ctx) => self.tx(async (tx) => (await tx.get(starts, { session })) ?? null, ctx),
+			startOf: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					const found = await tx.get(starts, { session });
+					return found === undefined ? null : rowOf(found);
+				}, ctx),
 			setBox: ({ session, box, name, facts }, ctx) =>
 				self.tx(async (tx) => {
 					const start = await tx.get(starts, { session });
@@ -131,4 +139,28 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 		};
 	});
+}
+
+/** A stored start row as the table holds it: its provider is a string until it is read back as a `Provider`. */
+type StoredStart = {
+	readonly session: SessionId;
+	readonly key: string;
+	readonly name: string;
+	readonly provider: string;
+	readonly box: string;
+	readonly thing: string;
+	readonly moved: boolean;
+};
+
+/** A stored start row as `SandboxStore` gives it: its provider was checked when it was written. */
+function rowOf(row: StoredStart): StartRow {
+	return {
+		session: row.session,
+		key: row.key,
+		name: row.name,
+		provider: row.provider as Provider,
+		box: row.box,
+		thing: row.thing,
+		moved: row.moved,
+	};
 }

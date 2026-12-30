@@ -336,7 +336,7 @@ test("prepare writes files with umask 077, uploads the helper once, and shares w
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "prep", key: "k-prep" }, ctx);
+		const box = await hub.create({ name: "prep", key: "k-prep", provider: "hatchway" }, ctx);
 		const home = fake.home(box.id);
 		assert.ok(home !== undefined);
 		const execsBefore = fake.counts.execs;
@@ -381,7 +381,7 @@ test("a door that was stopped is prepared again and the connection retried once"
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "retry", key: "k-retry" }, ctx);
+		const box = await hub.create({ name: "retry", key: "k-retry", provider: "hatchway" }, ctx);
 		const home = fake.home(box.id);
 		assert.ok(home !== undefined);
 		const openConnection = (): Connection => {
@@ -420,7 +420,7 @@ test("an instantly closed tunnel prepares once more and retries once", async () 
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "instant", key: "k-instant" }, ctx);
+		const box = await hub.create({ name: "instant", key: "k-instant", provider: "hatchway" }, ctx);
 		const home = fake.home(box.id);
 		assert.ok(home !== undefined);
 		const openConnection = (): Connection => {
@@ -456,7 +456,7 @@ test("prepare says plainly when python3 or the system is missing", async () => {
 		try {
 			const hub = hubClient({ config: fake.config });
 			const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-			const box = await hub.create({ name: "nopy", key: "k-nopy" }, ctx);
+			const box = await hub.create({ name: "nopy", key: "k-nopy", provider: "hatchway" }, ctx);
 			fake.execEnv.PATH = bin;
 			await assert.rejects(door.prepare(box.id, ctx), /python3/);
 		} finally {
@@ -471,7 +471,7 @@ test("prepare says plainly when python3 or the system is missing", async () => {
 			try {
 				const hub = hubClient({ config: fake.config });
 				const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-				const box = await hub.create({ name: "bad-os", key: "k-bad-os" }, ctx);
+				const box = await hub.create({ name: "bad-os", key: "k-bad-os", provider: "hatchway" }, ctx);
 				fake.execEnv.PATH = `${bin2}:${process.env.PATH ?? ""}`;
 				await assert.rejects(door.prepare(box.id, ctx), (error: unknown) => {
 					assert.ok(error instanceof Error);
@@ -497,8 +497,8 @@ test("two boxes in one fake hub each get their own door on the default port", as
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript });
-		const one = await hub.create({ name: "one", key: "k-one" }, ctx);
-		const two = await hub.create({ name: "two", key: "k-two" }, ctx);
+		const one = await hub.create({ name: "one", key: "k-one", provider: "hatchway" }, ctx);
+		const two = await hub.create({ name: "two", key: "k-two", provider: "hatchway" }, ctx);
 		for (const box of [one, two]) {
 			const connection = new Connection({
 				transport: (token, events, signal) => door.open(box.id, token, events, withAbortSignal(signal, ctx)),
@@ -524,7 +524,7 @@ test("a stopped box is woken and prepared before the stream, without waiting on 
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "cold", key: "k-cold" }, ctx);
+		const box = await hub.create({ name: "cold", key: "k-cold", provider: "hatchway" }, ctx);
 		const home = fake.home(box.id);
 		assert.ok(home !== undefined);
 		const openConnection = (): Connection => {
@@ -564,7 +564,7 @@ test("a napping box is left to the tunnel without a wake", async () => {
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "nap", key: "k-nap" }, ctx);
+		const box = await hub.create({ name: "nap", key: "k-nap", provider: "hatchway" }, ctx);
 		const openConnection = (): Connection => {
 			const connection = new Connection({
 				transport: (token, events, signal) => door.open(box.id, token, events, withAbortSignal(signal, ctx)),
@@ -595,7 +595,7 @@ test("a deleted box fails with the gone message and an offline hub with offline,
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const gone = await hub.create({ name: "gone", key: "k-gone" }, ctx);
+		const gone = await hub.create({ name: "gone", key: "k-gone", provider: "hatchway" }, ctx);
 		await hub.remove(gone.id, ctx);
 		const execs = fake.counts.execs;
 		const tunnels = fake.counts.tunnelsOpened;
@@ -607,7 +607,7 @@ test("a deleted box fails with the gone message and an offline hub with offline,
 		});
 		assert.equal(fake.counts.execs, execs);
 		assert.equal(fake.counts.tunnelsOpened, tunnels);
-		const offlineBox = await hub.create({ name: "offline", key: "k-offline" }, ctx);
+		const offlineBox = await hub.create({ name: "offline", key: "k-offline", provider: "hatchway" }, ctx);
 		fake.faults.offline = true;
 		await assert.rejects(door.open(offlineBox.id, "ab".repeat(16), noEvents(), ctx), (error: unknown) => {
 			assert.ok(error instanceof HubError);
@@ -639,7 +639,7 @@ test("a passing failure of the check goes on as before", async () => {
 			},
 		};
 		const door = doorOf({ hub: flaky, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "flaky", key: "k-flaky" }, ctx);
+		const box = await hub.create({ name: "flaky", key: "k-flaky", provider: "hatchway" }, ctx);
 		const connection = new Connection({
 			transport: (token, events, signal) => door.open(box.id, token, events, withAbortSignal(signal, ctx)),
 		});
@@ -662,7 +662,7 @@ test("a shared prepare keeps running under its own context when one caller leave
 	let execContext: Context | undefined;
 	try {
 		const hub = hubClient({ config: fake.config });
-		const box = await hub.create({ name: "shared-prep", key: "k-shared-prep" }, ctx);
+		const box = await hub.create({ name: "shared-prep", key: "k-shared-prep", provider: "hatchway" }, ctx);
 		const slow: Hub = {
 			...hub,
 			async exec(b, command, stdin, context) {
@@ -702,7 +702,7 @@ test("a shared wake keeps running under its own context when one caller leaves",
 	let transport: Transport | undefined;
 	try {
 		const hub = hubClient({ config: fake.config });
-		const box = await hub.create({ name: "shared-wake", key: "k-shared-wake" }, ctx);
+		const box = await hub.create({ name: "shared-wake", key: "k-shared-wake", provider: "hatchway" }, ctx);
 		const record = fake.boxes.get(box.id);
 		assert.ok(record !== undefined);
 		if (record !== undefined) record.state = "stopped";
@@ -758,7 +758,7 @@ test("the whole path runs a real pi-env daemon: hello, exec, files, a kept termi
 	try {
 		const hub = hubClient({ config: fake.config });
 		const door = doorOf({ hub, daemons: piEnvDaemons(), script: doorScript, port: await freePort() });
-		const box = await hub.create({ name: "pi-env", key: "k-pi-env" }, ctx);
+		const box = await hub.create({ name: "pi-env", key: "k-pi-env", provider: "hatchway" }, ctx);
 		const home = fake.home(box.id);
 		assert.ok(home !== undefined);
 		openConnection = (): Connection => {

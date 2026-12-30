@@ -3,6 +3,7 @@
 // subagent's own) reaches the same sandbox, and a sandbox deleted at the hub is refused with its sentence.
 
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { builtInPlugin, ids, type TestHarness, testHarness } from "@earendil-works/pi-roam/v1/testing";
@@ -11,7 +12,20 @@ import { MachineEnvs } from "@earendil-works/pi-roam/v1/worker/environments";
 import { NewSandbox } from "../contract.ts";
 import { hubClient } from "../hub-client.ts";
 import { GONE_MESSAGE } from "../own.ts";
-import { newSandboxId, ROOT, type Running, sandboxRow, sessionLocation, startServer } from "./support.ts";
+import {
+	connectedMachineId,
+	eventually,
+	newRailwaySandboxId,
+	newSandboxId,
+	ROOT,
+	type Running,
+	sandboxRow,
+	sessionLocation,
+	startRow,
+	startServer,
+	thingName,
+	wakeMachineSync,
+} from "./support.ts";
 
 let running: Running;
 beforeEach(async () => {
@@ -133,6 +147,89 @@ it("follows the session's move: later requests use the Sandbox thing", async () 
 		assert.ok(second.text.includes(location.folder), second.text);
 		assert.match(h.sections().get("machine") ?? "", new RegExp(`Tools run on ${row.name}, in `));
 		assert.equal(running.fake.counts.creates, 1);
+	} finally {
+		await h.close(context);
+	}
+});
+
+/** A harness whose session starts on Railway sandbox. */
+async function harnessOnNewRailwaySandbox(): Promise<TestHarness> {
+	const newRailway = await newRailwaySandboxId(running.server);
+	return testHarness(
+		running.server,
+		{
+			plugins: [ROOT, builtInPlugin("tools"), builtInPlugin("environments")],
+			location: { machine: newRailway, folder: ids.folder("/scratch/agent") },
+		},
+		context,
+	);
+}
+
+it("runs the agent's bash command in a Railway sandbox, asked with provider railway", async () => {
+	await running.close();
+	running = await startServer({}, (fake) => {
+		fake.railway.connected = true;
+	});
+	const h = await harnessOnNewRailwaySandbox();
+	try {
+		const result = await runBash(h, "pwd; echo hatchway-railway-ok");
+		assert.equal(result.isError, false, result.text);
+		assert.match(result.text, /hatchway-railway-ok/);
+		const row = await sandboxRow(running.server, h.session);
+		assert.ok(row !== null && row.thing !== "");
+		assert.equal(running.fake.boxes.get(row.box)?.provider, "railway");
+		assert.equal((await startRow(running.server, h.session))?.provider, "railway");
+		assert.equal(running.fake.counts.creates, 1);
+		const location = await sessionLocation(running.server, h.session);
+		assert.ok(location !== null);
+		assert.equal(location.machine, row.thing);
+		assert.match(location.folder, /\/work$/);
+	} finally {
+		await h.close(context);
+	}
+});
+
+it("runs the agent's bash command on a connected computer's fake home, and again after it goes offline and back", async () => {
+	const hubMachine = running.fake.addMachine({
+		id: "m-1",
+		name: "m1-pro",
+		platform: "linux",
+		version: "1.0.0",
+		status: "ready",
+	});
+	await wakeMachineSync(running.server);
+	const machine = await connectedMachineId(running.server, "m-1");
+	await eventually(async () => (await thingName(running.server, machine)) !== null);
+	const home = realpathSync(hubMachine.home);
+	const h = await testHarness(
+		running.server,
+		{
+			plugins: [ROOT, builtInPlugin("tools"), builtInPlugin("environments")],
+			location: { machine, folder: ids.folder(home) },
+		},
+		context,
+	);
+	try {
+		const first = await runBash(h, "pwd; echo hatchway-machine-ok; echo HOME=$HOME");
+		assert.equal(first.isError, false, first.text);
+		assert.match(first.text, /hatchway-machine-ok/);
+		assert.ok(first.text.includes(home), first.text);
+		assert.ok(running.fake.counts.machineExecs > 0, "the command went through the hub's machine exec");
+		assert.equal(running.fake.counts.creates, 0, "no sandbox is made for a connected computer");
+		const location = await sessionLocation(running.server, h.session);
+		assert.ok(location !== null);
+		assert.equal(location.machine, machine);
+		// The computer goes offline: the hub refuses, the agent reads an error.
+		hubMachine.status = "offline";
+		await wakeMachineSync(running.server);
+		const failed = await runBash(h, "echo should-not-run");
+		assert.equal(failed.isError, true, failed.text);
+		// Back online: the same session works again without a server or worker restart.
+		hubMachine.status = "ready";
+		await wakeMachineSync(running.server);
+		const back = await runBash(h, "echo hatchway-back-ok");
+		assert.equal(back.isError, false, back.text);
+		assert.match(back.text, /hatchway-back-ok/);
 	} finally {
 		await h.close(context);
 	}

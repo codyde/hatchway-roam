@@ -142,7 +142,50 @@
 	}
 }
 
-/* The start screen's switch: quiet while off, so its colour says it is on. */
-[data-hatchway-sandbox-switch="off"] {
+/*
+ * The start screen's Where dropdown: the closed button (its mark, name and chevron beside Send) and Pi's menu above it.
+ * Only the button's name gives way, so a long computer name never breaks the field on a phone; the menu is at least a
+ * dropdown's width and at most a popover's, its items two lines: the name whole, then its second line in secondary
+ * text where it has one.
+ */
+[data-hatchway-where] {
+	min-inline-size: 0;
+	max-inline-size: 11rem;
+}
+
+[data-hatchway-where] > [data-hatchway-where-name] {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+[data-hatchway-where-menu] {
+	min-inline-size: var(--semantic-dimension-size-min-width-dropdown);
+	max-inline-size: min(var(--semantic-dimension-size-max-width-popover), var(--available-width));
+}
+
+[data-hatchway-where-item] [data-hatchway-where-text] {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	text-align: start;
+}
+
+[data-hatchway-where-item] [data-hatchway-where-label] {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+[data-hatchway-where-item] [data-hatchway-where-sub] {
+	min-inline-size: 0;
+	overflow: hidden;
 	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }

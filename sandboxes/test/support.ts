@@ -9,7 +9,14 @@ import {
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, makeWorkspace, OneThing, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerKey,
+	makeWorkspace,
+	OneThing,
+	SessionAccess,
+	Things,
+	thingIdFor,
+} from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	owner as machineOwner,
@@ -19,8 +26,15 @@ import {
 	type TestServerOptions,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { NewSandbox, type NewSandboxId } from "../contract.ts";
-import { SandboxStore } from "../own.ts";
+import {
+	ConnectedMachine,
+	type ConnectedMachineId,
+	NewRailwaySandbox,
+	type NewRailwaySandboxId,
+	NewSandbox,
+	type NewSandboxId,
+} from "../contract.ts";
+import { MachineStore, MachineSync, SandboxStore } from "../own.ts";
 import type { FakeHub } from "./fake-hub.ts";
 import { fakeHub } from "./fake-hub.ts";
 
@@ -36,10 +50,14 @@ export type Running = {
 	close(): Promise<void>;
 };
 
-/** Starts a fake hub and a Pi server whose hub config is the fake's. */
-export async function startServer(extra: Partial<TestServerOptions> = {}): Promise<Running> {
+/** Starts a fake hub and a Pi server whose hub config is the fake's; `setup` sees the fake before the server starts. */
+export async function startServer(
+	extra: Partial<TestServerOptions> = {},
+	setup?: (fake: FakeHub) => void,
+): Promise<Running> {
 	const fake = await fakeHub();
 	fake.execEnv.HATCHWAY_DOOR_BIND = "127.0.0.1";
+	setup?.(fake);
 	const before = process.env.HATCHWAY_ROAM_CONFIG;
 	process.env.HATCHWAY_ROAM_CONFIG = fake.config;
 	let server: TestServer;
@@ -78,6 +96,44 @@ export async function newSandboxId(server: TestServer): Promise<NewSandboxId> {
 	}, context);
 }
 
+/** The Railway sandbox thing's id, seeded in Pi. */
+export async function newRailwaySandboxId(server: TestServer): Promise<NewRailwaySandboxId> {
+	return server.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: NewRailwaySandbox.name });
+		return (await until(one.thing, (value) => value !== "", ctx)) as NewRailwaySandboxId;
+	}, context);
+}
+
+/** Starts a session right below Pi on machine `machine` (a scratch folder there), made by the machine's owner. */
+async function sessionOnMachine(
+	server: TestServer,
+	machine: NewSandboxId | NewRailwaySandboxId,
+	options: { readonly name?: string; readonly owner?: PagePerson } = {},
+): Promise<{
+	readonly owner: PagePerson;
+	readonly pi: WorkspaceId;
+	readonly workspace: WorkspaceId;
+	readonly session: SessionId;
+}> {
+	const owner = options.owner ?? (await machineOwner(server, context));
+	return server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const pi = await things.pi({}, ctx);
+		const { workspace } = await makeWorkspace(
+			things,
+			SessionWorkspace,
+			{
+				workspace: pi,
+				name: options.name ?? "Sandbox session",
+				input: { model: null, location: { kind: "scratch", machine } },
+				by: { kind: "person", person: owner.person },
+			},
+			ctx,
+		);
+		return { owner, pi, workspace, session: workspace as SessionId };
+	}, context);
+}
+
 /** Starts a session right below Pi on New sandbox (a scratch folder there), made by the machine's owner. */
 export async function sessionOnNewSandbox(
 	server: TestServer,
@@ -89,24 +145,25 @@ export async function sessionOnNewSandbox(
 	readonly session: SessionId;
 	readonly newSandbox: NewSandboxId;
 }> {
-	const owner = options.owner ?? (await machineOwner(server, context));
 	const newSandbox = await newSandboxId(server);
-	return server.host.root(async (ctx) => {
-		const things = await ctx.get(Things, {});
-		const pi = await things.pi({}, ctx);
-		const { workspace } = await makeWorkspace(
-			things,
-			SessionWorkspace,
-			{
-				workspace: pi,
-				name: options.name ?? "Sandbox session",
-				input: { model: null, location: { kind: "scratch", machine: newSandbox } },
-				by: { kind: "person", person: owner.person },
-			},
-			ctx,
-		);
-		return { owner, pi, workspace, session: workspace as SessionId, newSandbox };
-	}, context);
+	const made = await sessionOnMachine(server, newSandbox, options);
+	return { ...made, newSandbox };
+}
+
+/** Starts a session right below Pi on Railway sandbox (a scratch folder there), made by the machine's owner. */
+export async function sessionOnNewRailwaySandbox(
+	server: TestServer,
+	options: { readonly name?: string; readonly owner?: PagePerson } = {},
+): Promise<{
+	readonly owner: PagePerson;
+	readonly pi: WorkspaceId;
+	readonly workspace: WorkspaceId;
+	readonly session: SessionId;
+	readonly newRailway: NewRailwaySandboxId;
+}> {
+	const newRailway = await newRailwaySandboxId(server);
+	const made = await sessionOnMachine(server, newRailway, options);
+	return { ...made, newRailway };
 }
 
 /** Session `session`'s start row in the store. */
@@ -180,4 +237,44 @@ export async function eventually(done: () => boolean | Promise<boolean>): Promis
 		await new Promise((resolve) => setImmediate(resolve));
 	}
 	throw new Error("test: the condition never held");
+}
+
+/** The ConnectedMachine thing of hub computer `machine` in Pi, made or not (keyed by the hub's id). */
+export async function connectedMachineId(server: TestServer, machine: string): Promise<ConnectedMachineId> {
+	return server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const pi = await things.pi({}, ctx);
+		return thingIdFor(pi, ConnectedMachine, machine);
+	}, context);
+}
+
+/** ConnectedMachine thing `thing`'s stored facts. */
+export async function machineFacts(server: TestServer, thing: ConnectedMachineId) {
+	return server.host.root(async (ctx) => {
+		const store = await ctx.get(MachineStore, {});
+		return store.get({ thing }, ctx);
+	}, context);
+}
+
+/** Runs a connected computers' sync pass now, answering once it ran. */
+export async function wakeMachineSync(server: TestServer): Promise<void> {
+	await server.host.root(async (ctx) => {
+		await (await ctx.get(MachineSync, {})).wake({}, ctx);
+	}, context);
+}
+
+/** The name of thing `thing` in Pi, or none. */
+export async function thingName(server: TestServer, thing: string): Promise<string | null> {
+	return server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		return things.nameOf({ thing: thing as never }, ctx);
+	}, context);
+}
+
+/** Renames thing `thing` in Pi, as server code. */
+export async function renameThing(server: TestServer, thing: string, name: string): Promise<void> {
+	await server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		await things.rename({ thing: thing as never, name }, ctx);
+	}, context);
 }

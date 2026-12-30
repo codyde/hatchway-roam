@@ -5,6 +5,7 @@ import {
 	arr,
 	bool,
 	FolderPath,
+	keyed,
 	lit,
 	method,
 	nul,
@@ -16,7 +17,8 @@ import {
 	union,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { BoxFacts, SandboxId } from "./contract.ts";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { BoxFacts, ConnectedMachineId, Provider, SandboxId } from "./contract.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
 /** What the agent reads when its session's sandbox was deleted at the hub: no new one is made for it. */
@@ -38,11 +40,11 @@ export function goneFacts(previous: BoxFacts | undefined): BoxFacts {
 		: { ...previous, state: "gone", online: false };
 }
 
-/** What the worker's connection and the server's own connection need to reach a sandbox: the relay's socket and ticket. */
+/** What the worker's connection and the server's own connection need to reach a machine: the relay's socket and ticket. */
 export const RelayTarget = obj({ socket: str(), ticket: str() });
 export type RelayTarget = { readonly socket: string; readonly ticket: string };
 
-/** Who holds a sandbox's target: the server itself, or a session's agent working in its session. */
+/** Who holds a machine's target: the server itself, or a session's agent working in its session. */
 export const RelayHolder = union([
 	obj({ kind: lit("server") }),
 	obj({ kind: lit("agent"), workspace: WorkspaceId, session: SessionId }),
@@ -71,11 +73,12 @@ export type SandboxRow = {
 	readonly facts: BoxFacts;
 };
 
-/** One session's start row: its idempotency key and name (stored before asking), its box and thing once known. */
+/** One session's start row: its provider, idempotency key and name (stored before asking), its box and thing once known. */
 export const StartRow = obj({
 	session: SessionId,
 	key: str(),
 	name: str(),
+	provider: Provider,
 	box: str(),
 	thing: str(),
 	moved: bool(),
@@ -84,6 +87,7 @@ export type StartRow = {
 	readonly session: SessionId;
 	readonly key: string;
 	readonly name: string;
+	readonly provider: Provider;
 	readonly box: string;
 	readonly thing: string;
 	readonly moved: boolean;
@@ -91,7 +95,7 @@ export type StartRow = {
 
 /** The plugin's store: one table per sandbox and per session's start, and every read and write on them. */
 export const SandboxStore = sandboxesPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		/** Sandbox rows by the Sandbox thing or by the session it belongs to. */
@@ -100,8 +104,8 @@ export const SandboxStore = sandboxesPlugin.local("store", {
 			ofSession: obj({ session: SessionId }),
 			all: obj({}),
 		}),
-		/** Session `session`'s start row, made new with `key` and `name` when it has none. */
-		start: method(obj({ session: SessionId, key: str(), name: str() }), StartRow),
+		/** Session `session`'s start row, made new with `key`, `name` and `provider` when it has none. */
+		start: method(obj({ session: SessionId, key: str(), name: str(), provider: Provider }), StartRow),
 		/** Session `session`'s start row, or none yet. */
 		startOf: method(obj({ session: SessionId }), union([StartRow, nul()])),
 		/** Records the hub's box for session `session`, adding the sandbox row (its thing empty until made). */
@@ -123,15 +127,63 @@ export const SandboxStore = sandboxesPlugin.local("store", {
 	},
 });
 
-/** The server's one object for its sandboxes: ensure, targets, reaching, and the hub's actions on a box. */
-export const SandboxService = sandboxesPlugin.local("service", {
+/** One connected computer's stored facts: its hub machine id, its system, its agent's version, whether it is online. */
+export const MachineFacts = obj({ machine: str(), platform: str(), version: str(), online: bool() });
+export type MachineFacts = {
+	readonly machine: string;
+	readonly platform: string;
+	readonly version: string;
+	readonly online: boolean;
+};
+
+/** The connected computers' stored facts, by ConnectedMachine thing id. */
+export const MachineStore = sandboxesPlugin.local("machines", {
 	version: 1,
 	params: {},
 	members: {
-		/** Session `session`'s sandbox, made once; `folder` is where the session works in it. */
-		ensure: method(obj({ session: SessionId }), EnsureAnswer),
-		/** The relay target of Sandbox thing `machine` for `holder`. */
-		target: method(obj({ machine: SandboxId, holder: RelayHolder }), RelayTarget),
+		/** Each connected computer's facts, by its thing id. */
+		machines: keyed(MachineFacts),
+		/** Machines thing `thing`'s facts, or none. */
+		get: method(obj({ thing: ConnectedMachineId }), union([MachineFacts, nul()])),
+		/** Writes machines thing `thing`'s facts when they changed. */
+		set: method(
+			obj({
+				thing: ConnectedMachineId,
+				machine: str(),
+				platform: str(),
+				version: str(),
+				online: bool(),
+			}),
+			nul(),
+		),
+		/** Removes machines thing `thing`'s facts. Safe to repeat. */
+		clear: method(obj({ thing: ConnectedMachineId }), nul()),
+	},
+});
+
+/** The connected computers' sync: a pass now, and the machine kind's hooks telling it a thing was made or deleted. */
+export const MachineSync = sandboxesPlugin.local("machine-sync", {
+	version: 1,
+	params: {},
+	members: {
+		/** Runs a sync pass now, answering once it ran. */
+		wake: method(obj({})),
+		/** Thing `thing` of hub machine `machine` was made: the sync keeps it even if the make's answer was lost. */
+		made: method(obj({ thing: ConnectedMachineId, machine: str() })),
+		/** Thing `thing` of hub machine `machine` was deleted. */
+		gone: method(obj({ thing: ConnectedMachineId, machine: str() })),
+	},
+});
+
+/** The server's one object for its sandboxes: ensure, targets, reaching, and the hub's actions on a box. */
+export const SandboxService = sandboxesPlugin.local("service", {
+	version: 2,
+	params: {},
+	members: {
+		/** Session `session`'s sandbox, made once at `provider`; `folder` is where the session works in it. */
+		ensure: method(obj({ session: SessionId, provider: Provider }), EnsureAnswer),
+		/** The relay target of machine `machine` (a Sandbox thing or a ConnectedMachine) for `holder`. */
+		target: method(obj({ machine: str<MachineId>(), holder: RelayHolder }), RelayTarget),
 		/** Checks Sandbox thing `thing`'s box at the hub (refusing a gone one) and answers its id and name. */
 		reach: method(obj({ thing: SandboxId }), obj({ box: str(), name: str() })),
 		/** Reads Sandbox thing `thing`'s box at the hub and keeps its facts. */
@@ -144,37 +196,40 @@ export const SandboxService = sandboxesPlugin.local("service", {
 		remove: method(obj({ thing: SandboxId })),
 		/** The Sandbox thing `thing` was deleted: close its connections and leave its box napping. */
 		thingGone: method(obj({ thing: SandboxId })),
+		/** ConnectedMachine thing `machine` is gone: revoke its tickets and close its channels. */
+		forgetMachine: method(obj({ machine: ConnectedMachineId })),
 		/** Session `session` is gone for good: leave its box napping and forget its rows and tickets. */
 		forgetSession: method(obj({ session: SessionId })),
 	},
 });
 
 /**
- * `SandboxHolder { workspace, machine, session }`: whether the session's agents hold Work on its Sandbox thing `machine`
- * now, live. What the relay checks at each channel it opens, and follows to close them when Work goes.
+ * `SandboxHolder { workspace, machine, session }`: whether the session's agents hold Work on its machine (`machine`, a
+ * Sandbox thing or a ConnectedMachine) now, live. What the relay checks at each channel it opens, and follows to close
+ * them when Work goes.
  */
 export const SandboxHolder = sandboxesPlugin.local("holder", {
 	version: 1,
-	params: { workspace: WorkspaceId, machine: SandboxId, session: SessionId },
+	params: { workspace: WorkspaceId, machine: str<MachineId>(), session: SessionId },
 	members: { works: bool() },
 });
 
 /**
  * `SessionSandbox { session }`: a session's worker's way to its sandbox: `ensure` makes or finds the session's one
- * sandbox and its folder, `target` answers the relay target of a Sandbox thing of the session.
+ * sandbox and its folder, `target` answers the relay target of a machine of the session's.
  */
 export const SessionSandbox = sandboxesPlugin.remote("session-sandbox", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
 	methods: {
-		ensure: method(undefined, EnsureAnswer),
-		target: method(obj({ machine: SandboxId }), RelayTarget),
+		ensure: method(obj({ provider: Provider }), EnsureAnswer),
+		target: method(obj({ machine: str<MachineId>() }), RelayTarget),
 	},
 });
 
 /** The file namespace of Sandbox thing `machine`'s environments (`FileSystem.id`): the same on the server and workers. */
-export function filesOf(machine: SandboxId): string {
+export function filesOf(machine: string): string {
 	return `hatchway-sandboxes:${machine}`;
 }

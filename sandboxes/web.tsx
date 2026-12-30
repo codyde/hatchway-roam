@@ -1,18 +1,25 @@
-// The plugin's web facet: the two kinds' look (the cube icon and their Settings parts), the sandbox frame around a
-// session's message box, and the plugin's texts. The kinds are configuration: shared through their place, no views.
+// The plugin's web facet: the kinds' look (their marks and Settings parts), the Where dropdown beside Send, the
+// sandbox frame around a session's message box, and the plugin's texts. The kinds are configuration: shared through
+// their place, no views.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { thingPage } from "@earendil-works/pi-roam/v1/web";
 import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { NewSandbox, Sandbox } from "./contract.ts";
+import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox } from "./contract.ts";
 import { SandboxFramePart } from "./frame.tsx";
 import "./frame.css";
-import { SandboxIcon } from "./icon.tsx";
+import { MachineIcon, SandboxIcon } from "./icon.tsx";
+import { CONNECTED_MACHINE_READ, ConnectedMachineSettings } from "./machine-settings.tsx";
 import { messages } from "./messages.ts";
-import { NEW_SANDBOX_READ, NewSandboxSettings } from "./new-sandbox-settings.tsx";
+import {
+	NEW_RAILWAY_READ,
+	NEW_SANDBOX_READ,
+	NewRailwaySandboxSettings,
+	NewSandboxSettings,
+} from "./new-sandbox-settings.tsx";
 import { sandboxesPlugin } from "./plugin.ts";
 import { SANDBOX_READ, SandboxSettings } from "./sandbox-settings.tsx";
-import { StartSwitchPart } from "./start-switch.tsx";
+import { WhereMenuPart } from "./where-menu.tsx";
 
 export default defineFacet((_host, self) => {
 	thingPage(self, NewSandbox, {
@@ -22,6 +29,20 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		settings: { component: NewSandboxSettings, read: NEW_SANDBOX_READ },
 	});
+	thingPage(self, NewRailwaySandbox, {
+		title: messages.message("railwayKind"),
+		icon: SandboxIcon,
+		views: [],
+		configuration: true,
+		settings: { component: NewRailwaySandboxSettings, read: NEW_RAILWAY_READ },
+	});
+	thingPage(self, ConnectedMachine, {
+		title: messages.message("machineKind"),
+		icon: MachineIcon,
+		views: [],
+		configuration: true,
+		settings: { component: ConnectedMachineSettings, read: CONNECTED_MACHINE_READ },
+	});
 	thingPage(self, Sandbox, {
 		title: messages.message("sandboxKind"),
 		icon: SandboxIcon,
@@ -29,7 +50,7 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		settings: { component: SandboxSettings, read: SANDBOX_READ },
 	});
-	composerPart(self, { slot: "controls", part: sandboxesPlugin.id("start-switch"), component: StartSwitchPart });
+	composerPart(self, { slot: "controls", part: sandboxesPlugin.id("where-menu"), component: WhereMenuPart });
 	composerPart(self, { slot: "below", part: sandboxesPlugin.id("sandbox-frame"), component: SandboxFramePart });
 	self.contribute(Translations, messages.translations);
 });

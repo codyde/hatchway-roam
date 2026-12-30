@@ -13,8 +13,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Transport, TransportEvents } from "@earendil-works/pi-roam/v1/server";
 
-/** What a ticket stands for: its holder's key and its sandbox. */
-export type Ticketed = { readonly key: string; readonly box: string };
+/** What a ticket stands for: its holder's key, which channel it opens, and the box or computer it opens it to. */
+export type Ticketed = {
+	readonly key: string;
+	readonly kind: "sandbox" | "machine";
+	readonly subject: string;
+};
 
 /** Opens `ticketed`'s channel for the pi-env session `token`; `signal` aborts an opening its connection left. */
 export type OpenChannel<T extends Ticketed> = (
@@ -96,14 +100,34 @@ export class Relay<T extends Ticketed> {
 		this.#channels.delete(key);
 	}
 
-	/** Closes every connection to box `box`, opening or open; the tickets stay. */
+	/** Closes every connection to sandbox box `box`, opening or open; the tickets stay. */
 	closeBox(box: string): void {
-		for (const ticketed of this.#tickets.values()) if (ticketed.box === box) this.close(ticketed.key);
+		this.closeWhere((ticketed) => ticketed.kind === "sandbox" && ticketed.subject === box);
 	}
 
-	/** Revokes every ticket to box `box`, closing their connections. */
+	/** Revokes every ticket to sandbox box `box`, closing their connections. */
 	revokeBox(box: string): void {
-		for (const ticketed of [...this.#tickets.values()]) if (ticketed.box === box) this.revoke(ticketed.key);
+		this.revokeWhere((ticketed) => ticketed.kind === "sandbox" && ticketed.subject === box);
+	}
+
+	/** Closes every connection to connected computer `machine`, opening or open; the tickets stay. */
+	closeMachine(machine: string): void {
+		this.closeWhere((ticketed) => ticketed.kind === "machine" && ticketed.subject === machine);
+	}
+
+	/** Revokes every ticket to connected computer `machine`, closing their connections. */
+	revokeMachine(machine: string): void {
+		this.revokeWhere((ticketed) => ticketed.kind === "machine" && ticketed.subject === machine);
+	}
+
+	/** Closes every ticket `match` takes, opening or open; the tickets stay. */
+	closeWhere(match: (ticketed: T) => boolean): void {
+		for (const ticketed of this.#tickets.values()) if (match(ticketed)) this.close(ticketed.key);
+	}
+
+	/** Revokes every ticket `match` takes, closing its connections. */
+	revokeWhere(match: (ticketed: T) => boolean): void {
+		for (const ticketed of [...this.#tickets.values()]) if (match(ticketed)) this.revoke(ticketed.key);
 	}
 
 	/** Closes every connection, opening or open; the tickets stay. */

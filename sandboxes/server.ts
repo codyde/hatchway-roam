@@ -1,7 +1,8 @@
 // The plugin on the server: its store, the sandboxes' service (the per-session ensure job, the relay and archives),
-// both machine kinds (New sandbox and Sandbox) with their connectors, and the worker's remote (`SessionSandbox`).
-// The hub is taken from one place: `HATCHWAY_ROAM_CONFIG` names a config file or a folder holding hub.json; else
-// `hubClient()` reads the CLI's own login. No secret or token reaches a log, an error or a worker.
+// the connected computers' sync, the machine kinds (New sandbox, Railway sandbox, Sandbox, ConnectedMachine) with their
+// connectors, and the worker's remote (`SessionSandbox`). The hub is taken from one place: `HATCHWAY_ROAM_CONFIG` names a
+// config file or a folder holding hub.json; else `hubClient()` reads the CLI's own login. No secret or token reaches a
+// log, an error or a worker.
 
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -11,12 +12,16 @@ import { piEnvDaemons } from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { NewRailwaySandbox, NewSandbox } from "./contract.ts";
 import { doorOf } from "./door.ts";
 import type { Hub } from "./hub.ts";
 import { hubClient } from "./hub-client.ts";
+import { connectedMachineConnector, serveConnectedMachine, serveMachineStore } from "./machine.ts";
+import { serveMachineSync } from "./machine-sync.ts";
 import { newSandboxConnector, serveNewSandbox } from "./new-sandbox.ts";
-import { SandboxService } from "./own.ts";
+import { MachineSync, SandboxService } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
+import { postBoxOf } from "./post-box.ts";
 import { BeforeSandbox } from "./preferences.ts";
 import { sandboxConnector, serveSandbox } from "./sandbox.ts";
 import { serveService } from "./service.ts";
@@ -39,26 +44,45 @@ function hubForServer(): Hub {
 export default defineFacet((host, self) => {
 	self.contribute(Preferences, [BeforeSandbox]);
 	const hub = hubForServer();
+	const daemons = piEnvDaemons();
 	const door = doorOf({
 		hub,
-		daemons: piEnvDaemons(),
+		daemons,
 		script: () => readFileSync(pluginFile("door/door.py"), "utf8"),
 	});
+	const postBox = postBoxOf({
+		hub,
+		daemons,
+		script: () => readFileSync(pluginFile("door/post.py"), "utf8"),
+	});
 	serveStore(host);
-	serveService(host, { hub, door });
-	serveNewSandbox(host, hub);
+	serveMachineStore(host);
+	serveMachineSync(host, hub);
+	serveService(host, { hub, door, postBox });
+	serveNewSandbox(host, hub, { kind: NewSandbox, account: (ctx) => hub.account(ctx) });
+	serveNewSandbox(host, hub, { kind: NewRailwaySandbox, account: (ctx) => hub.railway(ctx) });
 	serveSandbox(host);
+	serveConnectedMachine(host);
 	serveSessionSandbox(host);
 	// Each connector is its own contributor: the registry keys a contribution by its plugin and object.
 	contribute(host, sandboxesPlugin.id("connector-new"), (object) => {
-		object.contribute(MachineHosts, newSandboxConnector());
+		object.contribute(MachineHosts, newSandboxConnector(NewSandbox.name));
+	});
+	contribute(host, sandboxesPlugin.id("connector-new-railway"), (object) => {
+		object.contribute(MachineHosts, newSandboxConnector(NewRailwaySandbox.name));
 	});
 	contribute(host, sandboxesPlugin.id("connector-sandbox"), (object) => {
 		object.contribute(MachineHosts, sandboxConnector(object.get(SandboxService, {})));
 	});
-	// Held for the plugin's life: the relay and the archive watch live in the service object.
+	contribute(host, sandboxesPlugin.id("connector-machine"), (object) => {
+		object.contribute(MachineHosts, connectedMachineConnector(object.get(SandboxService, {})));
+	});
+	// Held for the plugin's life: the relay, the archive watch and the machine sync live in their objects.
 	contribute(host, sandboxesPlugin.id("service-held"), (object) => {
 		void object.get(SandboxService, {});
+	});
+	contribute(host, sandboxesPlugin.id("machine-sync-held"), (object) => {
+		void object.get(MachineSync, {});
 	});
 	// A session removed for good forgets its rows (its box was left napping by the Sandbox thing's `deleted`).
 	self.contribute(SessionRemoved, async (session, ctx) => {

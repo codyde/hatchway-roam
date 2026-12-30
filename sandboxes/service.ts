@@ -21,9 +21,11 @@ import {
 	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
 	callerKey,
 	makeThing,
+	OneThing,
 	placedFolder,
 	ServerRuntime,
 	SessionAccess,
@@ -38,13 +40,21 @@ import {
 	reconnectMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import { type BoxFacts, Sandbox, type SandboxId } from "./contract.ts";
+import {
+	type BoxFacts,
+	type ConnectedMachineId,
+	NewSandbox,
+	type Provider,
+	Sandbox,
+	type SandboxId,
+} from "./contract.ts";
 import { ArchiveWatch } from "./follow-sessions.ts";
 import type { Box, Hub } from "./hub.ts";
 import {
 	type EnsureAnswer,
 	GONE_MESSAGE,
 	goneFacts,
+	MachineStore,
 	type RelayHolder,
 	type RelayTarget,
 	SandboxHolder,
@@ -65,19 +75,37 @@ export type Door = {
 	): Promise<{ write(data: Uint8Array): void; close(): void | Promise<void> }>;
 };
 
-/** What the service is made with: the hub, the door, and the server's own values. */
+/** The post box into a connected computer, as this facet uses it: `open(machine, token, events, context)` answers a pi-env stream. */
+export type PostBox = {
+	open(
+		machine: string,
+		token: string,
+		events: TransportEvents,
+		context: Context,
+	): Promise<{ write(data: Uint8Array): void; close(): void | Promise<void> }>;
+};
+
+/** What the service is made with: the hub, the door, the post box and the server's own values. */
 export type ServiceDeps = {
 	readonly hub: Hub;
 	readonly door: Door;
+	readonly postBox: PostBox;
 	readonly store: Reference<typeof SandboxStore>;
+	readonly machines: Reference<typeof MachineStore>;
 	readonly runtime: RegistryValue<ServerRuntime>;
 	readonly keep: RegistryValue<MachineKeep>;
 };
 
-/** A ticket's holder: what the relay keeps for it, an agent's Work, and its session once one holds it. */
+/** What the plugin's own seed was named before: renamed once to `NEW_SANDBOX_NAME` while it still has it. */
+const OLD_NEW_SANDBOX_NAME = "New sandbox";
+const NEW_SANDBOX_NAME = "Hatchway sandbox";
+
+/** A ticket's holder: what the relay keeps for it, which channel it opens, an agent's Work, and its session once one holds it. */
 type Ticket = Ticketed & {
 	readonly work: Reference<typeof SandboxHolder> | undefined;
 	readonly session: SessionId | undefined;
+	/** For a machine ticket: the hub's id of the connected computer the post box reaches. */
+	readonly hubMachine?: string;
 };
 
 /** A keyed refusal the relay answers with (`error gone` and the like). */
@@ -94,13 +122,18 @@ function goneError(): Error {
 }
 
 /** Serves `SandboxService` on `host`, with the relay held for its life. */
-export function serveService(host: FacetHost<PiRoamPrincipal>, deps: { readonly hub: Hub; readonly door: Door }): void {
+export function serveService(
+	host: FacetHost<PiRoamPrincipal>,
+	deps: { readonly hub: Hub; readonly door: Door; readonly postBox: PostBox },
+): void {
 	host.serve(SandboxService, (_params, self) => {
 		const runtime = self.registry(ServerRuntime);
 		const service = new SandboxHub({
 			hub: deps.hub,
 			door: deps.door,
+			postBox: deps.postBox,
 			store: self.get(SandboxStore, {}),
+			machines: self.get(MachineStore, {}),
 			runtime,
 			keep: self.registry(MachineConnections),
 		});
@@ -117,7 +150,7 @@ export function serveService(host: FacetHost<PiRoamPrincipal>, deps: { readonly 
 			await untilAborted(ctx);
 		});
 		return {
-			ensure: ({ session }, ctx) => service.ensure(session, ctx),
+			ensure: ({ session, provider }, ctx) => service.ensure(session, provider, ctx),
 			target: ({ machine, holder }, ctx) => service.target(machine, holder, ctx),
 			reach: ({ thing }, ctx) => service.reach(thing, ctx),
 			refresh: ({ thing }, ctx) => service.refresh(thing, ctx),
@@ -125,6 +158,7 @@ export function serveService(host: FacetHost<PiRoamPrincipal>, deps: { readonly 
 			wake: ({ thing }, ctx) => service.wake(thing, ctx),
 			remove: ({ thing }, ctx) => service.remove(thing, ctx),
 			thingGone: ({ thing }, ctx) => service.thingGone(thing, ctx),
+			forgetMachine: ({ machine }, ctx) => service.forgetMachine(machine, ctx),
 			forgetSession: ({ session }, ctx) => service.forgetSession(session, ctx),
 		};
 	});
@@ -150,9 +184,10 @@ class SandboxHub {
 		this.#relay = relay;
 	}
 
-	/** The service is live: resolve its context and start watching the sessions the store knows. */
+	/** The service is live: resolve its context, rename the old seed and start watching the sessions the store knows. */
 	wentLive(ctx: Ctx<PiRoamPrincipal>): void {
 		this.#live.resolve(ctx);
+		void this.#renameSeed(ctx);
 		ctx.abortSignal?.addEventListener(
 			"abort",
 			() => {
@@ -172,29 +207,58 @@ class SandboxHub {
 		});
 	}
 
-	/** The relay's channel opener: checks the holder's Work, the box at the hub, and the door. */
+	/** Renames the seeded New sandbox thing once, only while it still has its old name. */
+	async #renameSeed(ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+		try {
+			const one = await ctx.get(OneThing, { kind: NewSandbox.name });
+			const id = await until(one.thing, (value) => value !== "", ctx);
+			const things = await ctx.get(Things, {});
+			try {
+				if ((await things.nameOf({ thing: id }, ctx)) === OLD_NEW_SANDBOX_NAME) {
+					await things.rename({ thing: id, name: NEW_SANDBOX_NAME }, ctx);
+				}
+			} finally {
+				things.release();
+			}
+		} catch (error) {
+			if (ctx.abortSignal?.aborted !== true)
+				reportError("hatchway-sandboxes: renaming the seeded New sandbox thing", error, ctx);
+		}
+	}
+
+	/** The relay's channel opener: checks the holder's Work, then the door or the post box. */
 	async openChannel(ticket: Ticket, token: string, events: TransportEvents, signal: AbortSignal): Promise<Transport> {
 		if (ticket.work !== undefined && !ticket.work.works.value)
 			throw keyed("notAgent", "hatchway-sandboxes: not an agent working in this session");
 		const live = await this.#live.promise;
 		const scope = withAbortSignal(signal, live);
-		const box = await this.#deps.hub.get(ticket.box, scope);
+		if (ticket.kind === "machine") {
+			const machine = ticket.hubMachine;
+			if (machine === undefined) throw keyed("refused", "hatchway-sandboxes: no machine for this ticket");
+			const transport = await this.#deps.postBox.open(machine, token, events, scope);
+			if (ticket.work !== undefined && !ticket.work.works.value) {
+				await Promise.resolve(transport.close()).catch(() => {});
+				throw keyed("notAgent", "hatchway-sandboxes: not an agent working in this session");
+			}
+			return transport;
+		}
+		const box = await this.#deps.hub.get(ticket.subject, scope);
 		if (box === undefined) {
-			await this.#setGone(ticket.box, undefined, live);
+			await this.#setGone(ticket.subject, undefined, live);
 			throw keyed("gone", GONE_MESSAGE);
 		}
-		await this.#remember(ticket.box, box.facts, live);
+		await this.#remember(ticket.subject, box.facts, live);
 		if (ticket.work !== undefined && !ticket.work.works.value)
 			throw keyed("notAgent", "hatchway-sandboxes: not an agent working in this session");
-		return this.#deps.door.open(ticket.box, token, events, scope);
+		return this.#deps.door.open(ticket.subject, token, events, scope);
 	}
 
-	/** Session `session`'s one sandbox, made once and resumed from the store after a restart. */
-	ensure(session: SessionId, callerCtx: Ctx<PiRoamPrincipal>): Promise<EnsureAnswer> {
+	/** Session `session`'s one sandbox, made once at `provider` on first use and resumed from the store after a restart. */
+	ensure(session: SessionId, provider: Provider, callerCtx: Ctx<PiRoamPrincipal>): Promise<EnsureAnswer> {
 		if (this.#closed) return Promise.reject(new Error("hatchway-sandboxes: the server's sandboxes closed"));
 		let job = this.#jobs.get(session);
 		if (job === undefined) {
-			const started = this.#runEnsure(session).finally(() => {
+			const started = this.#runEnsure(session, provider).finally(() => {
 				if (this.#jobs.get(session) === started) this.#jobs.delete(session);
 			});
 			// A job whose caller left goes on for the next caller; its failure is kept for whoever waits now.
@@ -205,16 +269,16 @@ class SandboxHub {
 		return awaitWithContext(job, callerCtx);
 	}
 
-	async #runEnsure(session: SessionId): Promise<EnsureAnswer> {
+	async #runEnsure(session: SessionId, provider: Provider): Promise<EnsureAnswer> {
 		const ctx = await this.#live.promise;
 		ctx.abortSignal?.throwIfAborted();
 		const start = await this.#deps.store.start(
-			{ session, key: uuidv7(), name: `pi-${randomBytes(3).toString("hex")}` },
+			{ session, key: uuidv7(), name: `pi-${randomBytes(3).toString("hex")}`, provider },
 			ctx,
 		);
 		let box: Box;
 		if (start.box === "") {
-			box = await this.#deps.hub.create({ name: start.name, key: start.key }, ctx);
+			box = await this.#deps.hub.create({ name: start.name, key: start.key, provider: start.provider }, ctx);
 			await this.#deps.store.setBox({ session, box: box.id, name: box.name, facts: box.facts }, ctx);
 		} else {
 			const found = await this.#boxAtHub(start.box, ctx);
@@ -313,12 +377,25 @@ class SandboxHub {
 		}, ctx);
 	}
 
-	/** The relay target of Sandbox thing `machine` for `holder`. */
-	async target(machine: SandboxId, holder: RelayHolder, ctx: Ctx<PiRoamPrincipal>): Promise<RelayTarget> {
-		const row = await this.#deps.store.boxOfThing({ thing: machine }, ctx);
-		if (row === null) throw invalid("args", `hatchway-sandboxes: no sandbox ${machine}`);
-		if (row.facts.state === "gone") throw goneError();
-		const key = holder.kind === "server" ? `${machine} server` : `${machine} ${holder.session}`;
+	/** The relay target of machine `machine` (a Sandbox thing or a ConnectedMachine) for `holder`. */
+	async target(machine: MachineId, holder: RelayHolder, ctx: Ctx<PiRoamPrincipal>): Promise<RelayTarget> {
+		const row = await this.#deps.store.boxOfThing({ thing: machine as SandboxId }, ctx);
+		let made: Omit<Ticket, "work">;
+		if (row !== null) {
+			if (row.facts.state === "gone") throw goneError();
+			made = { key: ticketKey(machine, holder), kind: "sandbox", subject: row.box, session: undefined };
+		} else {
+			const facts = await this.#deps.machines.get({ thing: machine as ConnectedMachineId }, ctx);
+			if (facts === null) throw invalid("args", `hatchway-sandboxes: no sandbox or connected computer ${machine}`);
+			made = {
+				key: ticketKey(machine, holder),
+				kind: "machine",
+				subject: machine,
+				hubMachine: facts.machine,
+				session: undefined,
+			};
+		}
+		const key = made.key;
 		let ticket = this.#tickets.get(key);
 		if (ticket === undefined) {
 			const live = await this.#live.promise;
@@ -330,18 +407,17 @@ class SandboxHub {
 							session: holder.session,
 						})
 					: undefined;
-			const made: Ticket = {
-				key,
-				box: row.box,
+			const next: Ticket = {
+				...made,
 				work,
 				session: holder.kind === "agent" ? holder.session : undefined,
 			};
-			ticket = made;
-			this.#tickets.set(key, made);
+			ticket = next;
+			this.#tickets.set(key, next);
 			if (work !== undefined) {
 				const stop = new AbortController();
 				this.#stops.set(key, stop);
-				void this.#followWork(made, work, withAbortSignal(stop.signal, live));
+				void this.#followWork(next, work, withAbortSignal(stop.signal, live));
 			}
 		}
 		const relay = this.#relay;
@@ -422,6 +498,13 @@ class SandboxHub {
 		const row = await this.#deps.store.boxOfThing({ thing }, ctx);
 		if (row === null) return null;
 		await this.#leaveNapping(row, ctx);
+		return null;
+	}
+
+	/** ConnectedMachine thing `machine` is gone: revoke its tickets and close its channels. */
+	async forgetMachine(machine: ConnectedMachineId, _ctx: Ctx<PiRoamPrincipal>): Promise<null> {
+		this.#revokeWhere((ticket) => ticket.kind === "machine" && ticket.subject === machine);
+		this.#relay?.value.revokeMachine(machine);
 		return null;
 	}
 
@@ -517,13 +600,23 @@ class SandboxHub {
 
 	/** Revokes one box's tickets and closes its channels. */
 	#revokeBox(box: string): void {
+		this.#revokeWhere((ticket) => ticket.kind === "sandbox" && ticket.subject === box);
+		this.#relay?.value.revokeBox(box);
+	}
+
+	/** Revokes every ticket `match` takes, closing its channels and releasing its Work. */
+	#revokeWhere(match: (ticket: Ticket) => boolean): void {
 		for (const ticket of [...this.#tickets.values()]) {
-			if (ticket.box !== box) continue;
+			if (!match(ticket)) continue;
 			this.#tickets.delete(ticket.key);
 			this.#stops.get(ticket.key)?.abort();
 			this.#stops.delete(ticket.key);
 			ticket.work?.release();
 		}
-		this.#relay?.value.revokeBox(box);
 	}
+}
+
+/** The relay key of a ticket for machine `machine` and `holder`. */
+function ticketKey(machine: string, holder: RelayHolder): string {
+	return holder.kind === "server" ? `${machine} server` : `${machine} ${holder.session}`;
 }

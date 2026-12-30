@@ -9,7 +9,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -30,6 +30,10 @@ export type FakeFaults = {
 	limit: number;
 	/** DELETE with trash=1 answers 409 trash_unsupported (the box stays). */
 	trashUnsupported: boolean;
+	/** Machine relay calls answer 503 "machine is not connected". */
+	machineOffline: boolean;
+	/** The next N machine exec requests run and then drop the connection without answering. */
+	machineDrops: number;
 };
 
 /** Request and operation counters, live. */
@@ -45,6 +49,7 @@ export type FakeCounts = {
 	tunnelsOpened: number;
 	tunnelsClosed: number;
 	tunnelsRefused: number;
+	machineExecs: number;
 };
 
 export type FakeBox = {
@@ -56,7 +61,43 @@ export type FakeBox = {
 	readonly vcpus: number;
 	readonly memMib: number;
 	readonly runner: string;
+	readonly provider: "hatchway" | "railway";
 };
+
+/** One of the account's connected computers; machine exec runs for real with `home` as HOME. */
+export type FakeMachine = {
+	readonly id: string;
+	readonly name: string;
+	readonly platform: string;
+	readonly version: string;
+	status: string;
+	readonly kind: string;
+	readonly boxId: string | null;
+	/** The machine's HOME folder on this machine. */
+	readonly home: string;
+};
+
+/** The Railway link the hub reports and checks on a Railway create. */
+export type FakeRailway = {
+	configured: boolean;
+	connected: boolean;
+	status: string;
+	name: string;
+	email: string;
+};
+
+export type FakeMachineOptions = {
+	readonly id?: string;
+	readonly name?: string;
+	readonly platform?: string;
+	readonly version?: string;
+	readonly status?: string;
+	readonly kind?: string;
+	readonly boxId?: string | null;
+};
+
+/** A create request's parsed body, kept so tests can check what went over the wire. */
+export type FakeCreateBody = Record<string, unknown>;
 
 export type FakeHubOptions = {
 	/** Folder for box homes and hub.json; a new temporary folder by default, removed on close. */
@@ -77,6 +118,14 @@ export type FakeHub = {
 	/** Extra environment merged into every exec; assign entries to change them. */
 	readonly execEnv: Record<string, string>;
 	readonly boxes: ReadonlyMap<string, FakeBox>;
+	/** The parsed bodies of every create request, in order. */
+	readonly createBodies: readonly FakeCreateBody[];
+	/** The Railway link state; change its fields while the hub runs. */
+	readonly railway: FakeRailway;
+	/** The account's connected computers, by id. */
+	readonly machines: ReadonlyMap<string, FakeMachine>;
+	/** Adds a connected computer to the account; its home is a fresh temp folder. */
+	addMachine(options?: FakeMachineOptions): FakeMachine;
 	/** A box's home folder, by id or name. */
 	home(box: string): string | undefined;
 	/** Tunnels open right now. */
@@ -87,6 +136,8 @@ export type FakeHub = {
 const RUNNER = "test-runner";
 const MAX_TUNNEL_FRAME = 4 * 1024 * 1024;
 const DEFAULT_MAX_OUTPUT = 64 * 1024;
+const MACHINE_DEFAULT_OUTPUT = 1024 * 1024;
+const MACHINE_MAX_OUTPUT = 8 * 1024 * 1024;
 /** The port door.ts asks for in a sandbox; each fake box gets a free local port mapped in its place. */
 const DOOR_PORT = 47600;
 const claimedPorts = new Set<number>();
@@ -131,6 +182,15 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	mkdirSync(root, { recursive: true });
 	const token = options.token ?? "test-token";
 	const boxes = new Map<string, FakeBox>();
+	const machines = new Map<string, FakeMachine>();
+	const railway: FakeRailway = {
+		configured: true,
+		connected: false,
+		status: "ok",
+		name: "Cody",
+		email: "cody@example.com",
+	};
+	const createBodies: FakeCreateBody[] = [];
 	const doorPorts = new Map<string, number>();
 	const idempotent = new Map<string, Idempotent>();
 	const openTunnels = new Set<Tunnel>();
@@ -143,6 +203,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		createDelayMs: 0,
 		limit: 0,
 		trashUnsupported: false,
+		machineOffline: false,
+		machineDrops: 0,
 	};
 	const counts: FakeCounts = {
 		requests: 0,
@@ -156,9 +218,11 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		tunnelsOpened: 0,
 		tunnelsClosed: 0,
 		tunnelsRefused: 0,
+		machineExecs: 0,
 	};
 	const execEnv: Record<string, string> = { ...(options.execEnv ?? {}) };
 	let nextBox = 0;
+	let nextMachine = 0;
 
 	const findBox = (ref: string): FakeBox | undefined => {
 		const byId = boxes.get(ref);
@@ -180,7 +244,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		runner_offline_since: null,
 		unavailable: false,
 		trash: true,
-		provider: "hatchway",
+		provider: box.provider,
 	});
 
 	const sendJson = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -238,10 +302,30 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			vcpus: typeof body.vcpus === "number" ? body.vcpus : 2,
 			memMib: typeof body.mem_mib === "number" ? body.mem_mib : 4096,
 			runner: RUNNER,
+			provider: body.provider === "railway" ? "railway" : "hatchway",
 		};
 		boxes.set(id, box);
 		counts.creates += 1;
 		return box;
+	};
+
+	const addMachine = (options: FakeMachineOptions = {}): FakeMachine => {
+		nextMachine += 1;
+		const id = options.id ?? `m-${nextMachine}`;
+		const home = join(root, "machines", id);
+		mkdirSync(home, { recursive: true });
+		const machine: FakeMachine = {
+			id,
+			name: options.name ?? id,
+			platform: options.platform ?? "linux",
+			version: options.version ?? "1.0.0",
+			status: options.status ?? "ready",
+			kind: options.kind ?? "computer",
+			boxId: options.boxId ?? null,
+			home,
+		};
+		machines.set(id, machine);
+		return machine;
 	};
 
 	const writeAnswer = (res: ServerResponse, status: number, body: string) => {
@@ -261,6 +345,27 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				if (typeof value === "object" && value !== null) parsed = value as Record<string, unknown>;
 			} catch {
 				apiError(res, 400, "invalid JSON body");
+				return;
+			}
+		}
+		createBodies.push(parsed);
+		const provider = parsed.provider;
+		if (provider !== undefined && provider !== null && provider !== "hatchway" && provider !== "railway") {
+			apiError(res, 400, 'provider must be "hatchway" or "railway"');
+			return;
+		}
+		if (provider === "railway") {
+			if (!railway.configured) {
+				apiError(res, 404, "Railway sandboxes are not enabled on this hub", "railway_not_configured");
+				return;
+			}
+			if (!railway.connected || railway.status === "expired") {
+				apiError(
+					res,
+					409,
+					"connect a Railway account before choosing Railway as the sandbox provider",
+					"railway_not_connected",
+				);
 				return;
 			}
 		}
@@ -448,6 +553,139 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		sendJson(res, 200, { ...result, duration_ms: Date.now() - started });
 	};
 
+	const handleMachineExec = async (machine: FakeMachine, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		const raw = await readBody(req);
+		let body: {
+			command?: string;
+			stdin_b64?: string;
+			timeout_ms?: number;
+			max_output_bytes?: number;
+		};
+		try {
+			body = JSON.parse(raw.toString("utf8")) as typeof body;
+		} catch {
+			apiError(res, 400, "invalid JSON body");
+			return;
+		}
+		if (typeof body.command !== "string" || body.command.trim() === "") {
+			apiError(res, 400, "command is empty");
+			return;
+		}
+		counts.machineExecs += 1;
+		const command = body.command;
+		const stdin = body.stdin_b64 === undefined ? Buffer.alloc(0) : Buffer.from(body.stdin_b64, "base64");
+		const timeoutMs = Math.max(1, body.timeout_ms ?? 60_000);
+		const maxOutput = Math.min(body.max_output_bytes ?? MACHINE_DEFAULT_OUTPUT, MACHINE_MAX_OUTPUT);
+		const started = Date.now();
+		const env: Record<string, string> = {};
+		for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value;
+		Object.assign(env, execEnv, { HOME: machine.home });
+		const result = await new Promise<{
+			exit_code: number | null;
+			signal: number | null;
+			timed_out: boolean;
+			stdout: string;
+			stderr: string;
+			truncated: boolean;
+		}>((resolve) => {
+			const child = spawn("/bin/sh", ["-c", command], {
+				cwd: machine.home,
+				env,
+				stdio: ["pipe", "pipe", "pipe"],
+				detached: process.platform !== "win32",
+			});
+			let stdout: Buffer = Buffer.alloc(0);
+			let stderr: Buffer = Buffer.alloc(0);
+			let stdoutTruncated = false;
+			let stderrTruncated = false;
+			let timedOut = false;
+			let done = false;
+			const keep = (parts: Buffer[], chunk: Buffer, total: number, setTruncated: (v: boolean) => void): Buffer => {
+				const room = Math.max(0, maxOutput - total);
+				if (chunk.length > room) setTruncated(true);
+				if (room > 0) parts.push(chunk.subarray(0, room));
+				return Buffer.concat(parts);
+			};
+			const outParts: Buffer[] = [];
+			const errParts: Buffer[] = [];
+			let outTotal = 0;
+			let errTotal = 0;
+			const kill = () => killTree(child.pid);
+			const timer = setTimeout(() => {
+				timedOut = true;
+				kill();
+			}, timeoutMs);
+			const cleanup = () => {
+				clearTimeout(timer);
+				children.delete(kill);
+			};
+			children.add(kill);
+			child.stdout.on("data", (chunk: Buffer) => {
+				stdout = keep(outParts, chunk, outTotal, (v) => {
+					stdoutTruncated = v;
+				});
+				outTotal += chunk.length;
+			});
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr = keep(errParts, chunk, errTotal, (v) => {
+					stderrTruncated = v;
+				});
+				errTotal += chunk.length;
+			});
+			child.on("error", (error: Error) => {
+				if (done) return;
+				done = true;
+				cleanup();
+				resolve({
+					exit_code: null,
+					signal: null,
+					timed_out: timedOut,
+					stdout: "",
+					stderr: error.message,
+					truncated: false,
+				});
+			});
+			child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+				if (done) return;
+				done = true;
+				cleanup();
+				resolve({
+					exit_code: timedOut || signal !== null ? null : code,
+					signal: signal === null ? null : sigNumber(signal),
+					timed_out: timedOut,
+					stdout: stdout.toString("utf8"),
+					stderr: stderr.toString("utf8"),
+					truncated: stdoutTruncated || stderrTruncated,
+				});
+			});
+			child.stdin.on("error", () => {});
+			child.stdin.end(stdin);
+		});
+		if (res.destroyed) return;
+		if (faults.machineDrops > 0) {
+			faults.machineDrops -= 1;
+			req.socket.destroy();
+			return;
+		}
+		sendJson(res, 200, { ...result, duration_ms: Date.now() - started });
+	};
+
+	const machineJson = (machine: FakeMachine) => ({
+		id: machine.id,
+		kind: machine.kind,
+		name: machine.name,
+		platform: machine.platform,
+		version: machine.version,
+		folder: machine.home,
+		status: machine.status,
+		last_seen: 0,
+		persistent: true,
+		added_at: 0,
+		url: `${url}/api/machines/${machine.id}`,
+		box_id: machine.boxId,
+		actions: [],
+	});
+
 	const server: Server = createServer((req, res) => {
 		void handleHttp(req, res).catch((error: unknown) => {
 			if (!res.headersSent) apiError(res, 500, error instanceof Error ? error.message : String(error));
@@ -479,6 +717,41 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				auth: "token",
 				features: {},
 			});
+			return;
+		}
+		if (req.method === "GET" && url.pathname === "/api/integrations/railway") {
+			sendJson(res, 200, {
+				configured: railway.configured,
+				connected: railway.connected,
+				status: railway.connected ? railway.status : null,
+				account: railway.connected ? { name: railway.name, email: railway.email } : null,
+				workspace: null,
+				project: null,
+				environment_id: null,
+				base: null,
+				connected_at: null,
+			});
+			return;
+		}
+		if (req.method === "GET" && url.pathname === "/api/machines") {
+			sendJson(res, 200, { machines: [...machines.values()].map(machineJson) });
+			return;
+		}
+		if (parts[0] === "api" && parts[1] === "machines" && parts.length >= 3) {
+			const machine = machines.get(parts[2] ?? "");
+			if (machine === undefined) {
+				apiError(res, 404, `no such machine: ${parts[2] ?? ""}`);
+				return;
+			}
+			if (parts.length === 5 && parts[3] === "v1" && parts[4] === "exec" && req.method === "POST") {
+				if (faults.machineOffline || (machine.status !== "ready" && machine.status !== "working")) {
+					apiError(res, 503, "machine is not connected");
+					return;
+				}
+				await handleMachineExec(machine, req, res);
+				return;
+			}
+			apiError(res, 404, "no such relay route");
 			return;
 		}
 		if (parts[0] !== "api" || parts[1] !== "boxes") {
@@ -854,6 +1127,57 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const config = join(root, "hub.json");
 	writeFileSync(config, JSON.stringify({ url, token, hubs: { [url]: token } }), { mode: 0o600 });
 
+	const stopMachineKeepers = async (): Promise<void> => {
+		const keepers: number[] = [];
+		const helpers: number[] = [];
+		for (const machine of machines.values()) {
+			const cDir = join(machine.home, ".hatchway-roam", "c");
+			let names: string[] = [];
+			try {
+				names = readdirSync(cDir);
+			} catch {
+				continue;
+			}
+			for (const name of names) {
+				for (const [file, into] of [
+					["keeper.pid", keepers],
+					["helper.pid", helpers],
+				] as const) {
+					try {
+						const pid = Number(readFileSync(join(cDir, name, file), "utf8").trim());
+						if (Number.isInteger(pid) && pid > 0) into.push(pid);
+					} catch {
+						// Not written (or already removed).
+					}
+				}
+			}
+		}
+		if (keepers.length === 0 && helpers.length === 0) return;
+		for (const pid of keepers) {
+			try {
+				process.kill(pid, "SIGTERM");
+			} catch {
+				// Already gone.
+			}
+		}
+		for (let i = 0; i < 20; i += 1) {
+			await sleep(10);
+			if (keepers.every((pid) => !alive(pid))) break;
+		}
+		for (const pid of [...keepers, ...helpers]) {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				// Already gone.
+			}
+			try {
+				process.kill(-pid, "SIGKILL");
+			} catch {
+				// Not a group leader, or already gone.
+			}
+		}
+	};
+
 	return {
 		url,
 		token,
@@ -862,6 +1186,10 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		counts,
 		execEnv,
 		boxes,
+		createBodies,
+		railway,
+		machines,
+		addMachine,
 		home: (box: string) => findBox(box)?.home,
 		tunnels: () => openTunnels.size,
 		close: async () => {
@@ -901,6 +1229,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 					}
 				}
 			}
+			await stopMachineKeepers();
 			if (ownRoot) {
 				try {
 					rmSync(root, { recursive: true, force: true });

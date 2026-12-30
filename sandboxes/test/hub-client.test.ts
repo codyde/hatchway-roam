@@ -110,7 +110,7 @@ test("create sends the agreed size, waits out pending answers, and recovers a dr
 	await withHub(async (fake) => {
 		const hub = hubClient({ config: fake.config });
 		fake.faults.createPending = 2;
-		const box = await hub.create({ name: "work", key: "key-1" }, ctx);
+		const box = await hub.create({ name: "work", key: "key-1", provider: "hatchway" }, ctx);
 		assert.equal(box.name, "work");
 		assert.equal(box.facts.state, "running");
 		assert.equal(box.facts.vcpus, 2);
@@ -120,10 +120,10 @@ test("create sends the agreed size, waits out pending answers, and recovers a dr
 		assert.equal(fake.boxes.size, 1);
 
 		fake.faults.createDrops = 1;
-		const second = await hub.create({ name: "second", key: "key-2" }, ctx);
+		const second = await hub.create({ name: "second", key: "key-2", provider: "hatchway" }, ctx);
 		assert.equal(second.name, "second");
 		assert.equal(fake.counts.creates, 2);
-		const replay = await hub.create({ name: "second", key: "key-2" }, ctx);
+		const replay = await hub.create({ name: "second", key: "key-2", provider: "hatchway" }, ctx);
 		assert.equal(replay.id, second.id);
 		assert.equal(fake.counts.creates, 2);
 	});
@@ -132,7 +132,7 @@ test("create sends the agreed size, waits out pending answers, and recovers a dr
 test("get never wakes a napping box, nap suspends, and wake resumes it", async () => {
 	await withHub(async (fake) => {
 		const hub = hubClient({ config: fake.config });
-		const box = await hub.create({ name: "sleepy", key: "k-sleep" }, ctx);
+		const box = await hub.create({ name: "sleepy", key: "k-sleep", provider: "hatchway" }, ctx);
 		await hub.nap(box.id, ctx);
 		assert.equal(fake.counts.naps, 1);
 		const napping = await hub.get(box.id, ctx);
@@ -155,7 +155,7 @@ test("get never wakes a napping box, nap suspends, and wake resumes it", async (
 test("remove goes through the trash, falls back to a permanent delete, and forgets a gone box", async () => {
 	await withHub(async (fake) => {
 		const hub = hubClient({ config: fake.config });
-		const box = await hub.create({ name: "trash", key: "k-trash" }, ctx);
+		const box = await hub.create({ name: "trash", key: "k-trash", provider: "hatchway" }, ctx);
 		fake.faults.trashUnsupported = true;
 		await hub.remove(box.id, ctx);
 		assert.equal(fake.boxes.size, 0);
@@ -168,7 +168,7 @@ test("remove goes through the trash, falls back to a permanent delete, and forge
 test("exec runs in the box home with stdin and reports code and streams; it wakes a napping box", async () => {
 	await withHub(async (fake) => {
 		const hub = hubClient({ config: fake.config });
-		const box = await hub.create({ name: "shell", key: "k-exec" }, ctx);
+		const box = await hub.create({ name: "shell", key: "k-exec", provider: "hatchway" }, ctx);
 		const home = fake.home(box.id);
 		assert.ok(home !== undefined);
 		const answer = await hub.exec(box.id, 'printf "%s|" "$HOME"; cat; echo oops >&2', Buffer.from("hello"), ctx);
@@ -208,7 +208,7 @@ test("errors carry the agreed kinds and plain messages, never the token", async 
 				assert.equal(error.kind, "not-found");
 				return true;
 			});
-			const box = await hub.create({ name: "kinds", key: "k-kinds" }, ctx);
+			const box = await hub.create({ name: "kinds", key: "k-kinds", provider: "hatchway" }, ctx);
 			fake.faults.offline = true;
 			await assert.rejects(hub.get(box.id, ctx), (error: unknown) => {
 				assert.ok(error instanceof HubError);
@@ -227,12 +227,15 @@ test("errors carry the agreed kinds and plain messages, never the token", async 
 				assert.equal(error.kind, "limit");
 				return true;
 			});
-			await assert.rejects(hub.create({ name: "other", key: "k-kinds" }, ctx), (error: unknown) => {
-				assert.ok(error instanceof HubError);
-				assert.equal(error.kind, "refused");
-				assert.ok(!error.message.includes(fake.token));
-				return true;
-			});
+			await assert.rejects(
+				hub.create({ name: "other", key: "k-kinds", provider: "hatchway" }, ctx),
+				(error: unknown) => {
+					assert.ok(error instanceof HubError);
+					assert.equal(error.kind, "refused");
+					assert.ok(!error.message.includes(fake.token));
+					return true;
+				},
+			);
 			const dead = await freePort();
 			const unreachable = hubClient({ config: join(config.dir, "dead.json") });
 			writeFileSync(
@@ -254,7 +257,7 @@ test("errors carry the agreed kinds and plain messages, never the token", async 
 test("the tunnel echoes bytes, splits big writes, half-closes to one end, and aborts with the context", async () => {
 	await withHub(async (fake) => {
 		const hub = hubClient({ config: fake.config });
-		const box = await hub.create({ name: "tunnel", key: "k-tunnel" }, ctx);
+		const box = await hub.create({ name: "tunnel", key: "k-tunnel", provider: "hatchway" }, ctx);
 		const echo = createServer((socket) => {
 			socket.on("data", (chunk) => socket.write(chunk));
 			socket.on("end", () => socket.end());
@@ -335,5 +338,139 @@ test("the tunnel echoes bytes, splits big writes, half-closes to one end, and ab
 		} finally {
 			await new Promise<void>((resolve) => echo.close(() => resolve()));
 		}
+	});
+});
+
+test("create sends provider only for railway, waits out pending, and turns Railway refusals into plain words", async () => {
+	await withHub(async (fake) => {
+		const hub = hubClient({ config: fake.config });
+		const plain = await hub.create({ name: "plain", key: "k-plain", provider: "hatchway" }, ctx);
+		assert.equal(fake.createBodies.at(-1)?.provider, undefined);
+		assert.equal(fake.boxes.get(plain.id)?.provider, "hatchway");
+
+		const message = "Railway isn't connected at Hatchway. Connect it in Hatchway's settings.";
+		fake.railway.connected = false;
+		await assert.rejects(hub.create({ name: "rw-1", key: "k-rw-1", provider: "railway" }, ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "refused");
+			assert.equal(error.message, message);
+			return true;
+		});
+		fake.railway.connected = true;
+		fake.railway.status = "expired";
+		await assert.rejects(hub.create({ name: "rw-2", key: "k-rw-2", provider: "railway" }, ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "refused");
+			assert.equal(error.message, message);
+			return true;
+		});
+		fake.railway.configured = false;
+		fake.railway.status = "ok";
+		await assert.rejects(hub.create({ name: "rw-3", key: "k-rw-3", provider: "railway" }, ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "refused");
+			assert.equal(error.message, message);
+			return true;
+		});
+		assert.equal(fake.counts.creates, 1);
+
+		fake.railway.configured = true;
+		fake.faults.createPending = 1;
+		const made = await hub.create({ name: "rw-ok", key: "k-rw-ok", provider: "railway" }, ctx);
+		assert.equal(fake.createBodies.at(-1)?.provider, "railway");
+		assert.equal(fake.boxes.get(made.id)?.provider, "railway");
+		assert.equal(made.name, "rw-ok");
+		assert.equal(fake.counts.creates, 2);
+	});
+});
+
+test("railway reads the link: name while ok, email otherwise, null when not connected", async () => {
+	await withHub(async (fake) => {
+		const hub = hubClient({ config: fake.config });
+		fake.railway.connected = false;
+		assert.equal(await hub.railway(ctx), null);
+		fake.railway.connected = true;
+		fake.railway.status = "ok";
+		fake.railway.name = "Cody";
+		fake.railway.email = "cody@example.com";
+		assert.equal(await hub.railway(ctx), "Cody");
+		fake.railway.name = "";
+		assert.equal(await hub.railway(ctx), "cody@example.com");
+		fake.railway.name = "Cody";
+		fake.railway.status = "expired";
+		assert.equal(await hub.railway(ctx), "cody@example.com");
+		fake.railway.status = "ok";
+		const config = withTempConfig();
+		try {
+			const signedOut = hubClient({ config: config.path });
+			assert.equal(await signedOut.railway(ctx), null);
+		} finally {
+			config.cleanup();
+		}
+	});
+});
+
+test("machines lists the account's computers, online for ready or working, leaving sandbox rows out", async () => {
+	await withHub(async (fake) => {
+		const hub = hubClient({ config: fake.config });
+		const ready = fake.addMachine({ id: "m-ready", name: "studio", platform: "macos", version: "2.1.0" });
+		const working = fake.addMachine({ id: "m-working", name: "lab", status: "working" });
+		const asleep = fake.addMachine({ id: "m-asleep", name: "attic", status: "offline" });
+		fake.addMachine({ id: "m-sandbox", name: "sandbox-1", kind: "sandbox", boxId: "bx-9", status: "ready" });
+		const listed = await hub.machines(ctx);
+		assert.deepEqual(
+			listed.map((machine) => machine.id),
+			[ready.id, working.id, asleep.id],
+		);
+		assert.equal(listed[0]?.name, "studio");
+		assert.equal(listed[0]?.platform, "macos");
+		assert.equal(listed[0]?.version, "2.1.0");
+		assert.equal(listed[0]?.online, true);
+		assert.equal(listed[1]?.online, true);
+		assert.equal(listed[2]?.online, false);
+	});
+});
+
+test("machineExec runs a real shell command with its own home, respects timeouts, and reports offline plainly", async () => {
+	await withHub(async (fake) => {
+		const hub = hubClient({ config: fake.config });
+		const machine = fake.addMachine({ id: "m-exec", name: "work" });
+		const answer = await hub.machineExec(
+			machine.id,
+			'printf "%s|" "$HOME"; cat; echo oops >&2',
+			Buffer.from("hello"),
+			5_000,
+			ctx,
+		);
+		assert.equal(answer.code, 0);
+		assert.equal(answer.stdout, `${machine.home}|hello`);
+		assert.equal(answer.stderr, "oops\n");
+		const failed = await hub.machineExec(machine.id, "exit 7", undefined, 5_000, ctx);
+		assert.equal(failed.code, 7);
+		const started = Date.now();
+		const killed = await hub.machineExec(machine.id, "sleep 5", undefined, 200, ctx);
+		assert.equal(killed.code, null);
+		assert.ok(Date.now() - started < 3_000, "a timed out command ends promptly");
+
+		fake.faults.machineOffline = true;
+		await assert.rejects(hub.machineExec(machine.id, "true", undefined, 5_000, ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "offline");
+			assert.ok(!error.message.includes(fake.token));
+			return true;
+		});
+		fake.faults.machineOffline = false;
+		machine.status = "offline";
+		await assert.rejects(hub.machineExec(machine.id, "true", undefined, 5_000, ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "offline");
+			return true;
+		});
+		machine.status = "ready";
+		await assert.rejects(hub.machineExec("no-such-machine", "true", undefined, 5_000, ctx), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "not-found");
+			return true;
+		});
 	});
 });

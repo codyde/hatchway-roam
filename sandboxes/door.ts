@@ -12,7 +12,8 @@ import { HubError } from "./hub-client.ts";
 export const DOOR_PORT = 47600;
 
 const DOOR_DIR = "$HOME/.hatchway-door";
-const FIRST_DATA_TIMEOUT_MS = 15_000;
+// A sandbox on Railway can take about 10 s to wake from a nap: the first byte gets a full minute.
+const FIRST_DATA_TIMEOUT_MS = 60_000;
 const PUT_TIMEOUT_MS = 60_000;
 const JOB_TIMEOUT_MS = 90_000;
 const GONE_MESSAGE = "This session's sandbox was deleted at Hatchway.";

@@ -17,12 +17,15 @@ import { Settings } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import type { SandboxId } from "../contract.ts";
 import {
+	addConnectedMachine,
 	ensure,
 	hubCounts,
 	hubOffline,
 	hubState,
+	newRailwaySandbox,
 	newSandbox,
 	sessionDefaults,
+	setRailway,
 	signedIn,
 	signedOut,
 } from "./settings.node.ts";
@@ -242,4 +245,101 @@ it("Delete's question stays open and says why when Hatchway refuses", async () =
 	});
 	assert.ok(document.querySelector("[data-sandbox-delete-confirm][data-open]") !== null, "the question stays open");
 	await showsState("running", "Running");
+});
+
+it("Railway sandbox's Settings says where to connect Railway and writes Railway as the new sessions' place", async () => {
+	const page = await componentPage({ as: "owner" });
+	const thing = await newRailwaySandbox();
+	await signedIn();
+	await setRailway(false);
+	page.render(<Settings target={{ kind: "thing", workspace: page.pi, thing }} />);
+	await page.screen.findByText("Not linked");
+	await page.screen.findByText(
+		"A session you start here gets a sandbox of its own in your Railway workspace at its first message.",
+	);
+	await page.screen.findByText("Connect Railway at hatchway.run to make sandboxes in your Railway workspace.");
+	let use: HTMLElement | null = null;
+	await waitFor(() => {
+		use = document.querySelector("[data-railway-sandbox-use]");
+		assert.ok(use !== null, "the switch is there");
+	});
+	const toggle = use as unknown as HTMLElement;
+	await waitFor(() => assert.equal(toggle.getAttribute("data-railway-sandbox-use"), "off"));
+	assert.equal(toggle.getAttribute("aria-checked"), "false");
+	await page.user.click(toggle);
+	await waitFor(() => assert.equal(toggle.getAttribute("data-railway-sandbox-use"), "on"));
+	assert.deepEqual(
+		page.calls.log
+			.filter((call) => call.contract === SessionDefaultsKind.name)
+			.map(({ method, args }) => ({ method, args })),
+		[{ method: "setFields", args: [{ location: { kind: "scratch", machine: thing } }] }],
+	);
+	await page.screen.findByText("New sessions you start here work in a new Railway sandbox.");
+	await page.user.click(toggle);
+	await waitFor(() => assert.equal(toggle.getAttribute("data-railway-sandbox-use"), "off"));
+	assert.deepEqual(page.calls.log.filter((call) => call.contract === SessionDefaultsKind.name).at(-1)?.args, [
+		{ location: null },
+	]);
+});
+
+it("Railway sandbox's Settings says the linked Railway account", async () => {
+	const page = await componentPage({ as: "owner" });
+	const thing = await newRailwaySandbox();
+	await signedIn();
+	await setRailway(true);
+	page.render(<Settings target={{ kind: "thing", workspace: page.pi, thing }} />);
+	await page.screen.findByText("Linked as Cody");
+	await page.loaded();
+	assert.ok(page.screen.queryByText("Not linked") === null, "not the unlinked words while linked");
+	assert.ok(page.screen.queryByText(/Connect Railway/) === null, "no connect instructions while linked");
+});
+
+it("a connected computer's Settings says how it stands, works as its user and writes it as the new sessions' place", async () => {
+	const page = await componentPage({ as: "owner" });
+	const machine = await addConnectedMachine({
+		id: "m1",
+		name: "m1-pro",
+		platform: "linux",
+		version: "0.7.2",
+		status: "ready",
+	});
+	page.render(<Settings target={{ kind: "thing", workspace: page.pi, thing: machine }} />);
+	await page.screen.findByText("Online");
+	await page.screen.findByText("linux");
+	await page.screen.findByText("0.7.2");
+	await page.screen.findByText("Sessions work directly on that computer as its user.");
+	const link = (await page.screen.findByText("Your computers at hatchway.run")).closest("a");
+	assert.ok(link !== null, "the site is a link");
+	assert.equal(link.getAttribute("href"), "https://hatchway.run");
+	assert.equal(link.getAttribute("target"), "_blank");
+	let use: HTMLElement | null = null;
+	await waitFor(() => {
+		use = document.querySelector("[data-machine-use]");
+		assert.ok(use !== null, "the switch is there");
+	});
+	const toggle = use as unknown as HTMLElement;
+	await waitFor(() => assert.equal(toggle.getAttribute("data-machine-use"), "off"));
+	await page.user.click(toggle);
+	await waitFor(() => assert.equal(toggle.getAttribute("data-machine-use"), "on"));
+	assert.deepEqual(
+		page.calls.log
+			.filter((call) => call.contract === SessionDefaultsKind.name)
+			.map(({ method, args }) => ({ method, args })),
+		[{ method: "setFields", args: [{ location: { kind: "scratch", machine } }] }],
+	);
+	await page.screen.findByText("New sessions you start here work on this computer.");
+	await page.user.click(toggle);
+	await waitFor(() => assert.equal(toggle.getAttribute("data-machine-use"), "off"));
+	assert.deepEqual(page.calls.log.filter((call) => call.contract === SessionDefaultsKind.name).at(-1)?.args, [
+		{ location: null },
+	]);
+});
+
+it("a connected computer's Settings says Offline while it is", async () => {
+	const page = await componentPage({ as: "owner" });
+	const machine = await addConnectedMachine({ id: "m2", name: "studio", status: "offline" });
+	page.render(<Settings target={{ kind: "thing", workspace: page.pi, thing: machine }} />);
+	await page.screen.findByText("Offline");
+	const row = document.querySelector("[data-machine-state]");
+	assert.equal(row?.getAttribute("data-machine-state"), "offline");
 });

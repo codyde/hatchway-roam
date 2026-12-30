@@ -1,5 +1,6 @@
 // The relay and its client stream: a ticket's bytes cross the server's socket to its channel and back, a gone box's
-// error key reaches the client as the agent's sentence, and closing a box closes its channels.
+// error key reaches the client as the agent's sentence, closing a box closes only its sandbox channels and closing a
+// connected computer closes only its machine channels.
 
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { GONE_MESSAGE } from "../own.ts";
 import { type OpenChannel, Relay, type Ticketed } from "../relay.ts";
 import { relayed } from "../relayed.ts";
 
-const opened: Relay<{ key: string; box: string }>[] = [];
+const opened: Relay<Ticketed>[] = [];
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -72,7 +73,7 @@ it("carries bytes through a ticket's channel and back", async () => {
 			close: () => {},
 		};
 	});
-	const target = relay.issue({ key: "k", box: "bx" });
+	const target = relay.issue({ key: "k", kind: "sandbox", subject: "bx" });
 	const seen = collect();
 	const transport = await relayed(target, "abcd", seen.events);
 	transport.write(new TextEncoder().encode("ping"));
@@ -84,7 +85,7 @@ it("carries bytes through a ticket's channel and back", async () => {
 
 it("refuses a revoked ticket without words from the server", async () => {
 	const relay = await relayWith(async () => ({ write: () => {}, close: () => {} }));
-	const target = relay.issue({ key: "k", box: "bx" });
+	const target = relay.issue({ key: "k", kind: "sandbox", subject: "bx" });
 	relay.revoke("k");
 	const seen = collect();
 	await assert.rejects(relayed(target, "abcd", seen.events), /refused the connection \(staleTarget\)/);
@@ -94,19 +95,36 @@ it("answers a gone sandbox with the agent's sentence", async () => {
 	const relay = await relayWith(async () => {
 		throw Object.assign(new Error("the hub has no such box"), { key: "gone" });
 	});
-	const target = relay.issue({ key: "k", box: "bx" });
+	const target = relay.issue({ key: "k", kind: "sandbox", subject: "bx" });
 	const seen = collect();
 	await assert.rejects(relayed(target, "abcd", seen.events), (error: Error) => error.message === GONE_MESSAGE);
 });
 
 it("closes a box's open channels when the box is closed", async () => {
 	const relay = await relayWith(async () => ({ write: () => {}, close: () => {} }));
-	const target = relay.issue({ key: "k", box: "bx" });
+	const target = relay.issue({ key: "k", kind: "sandbox", subject: "bx" });
 	const seen = collect();
 	const transport = await relayed(target, "abcd", seen.events);
 	relay.closeBox("bx");
 	await seen.ended;
 	await transport.close();
+});
+
+it("tells sandbox and machine tickets apart when closing", async () => {
+	const relay = await relayWith(async () => ({ write: () => {}, close: () => {} }));
+	const boxTarget = relay.issue({ key: "box", kind: "sandbox", subject: "same" });
+	const machineTarget = relay.issue({ key: "machine", kind: "machine", subject: "same" });
+	const boxSeen = collect();
+	const machineSeen = collect();
+	const box = await relayed(boxTarget, "abcd", boxSeen.events);
+	const machine = await relayed(machineTarget, "abcd", machineSeen.events);
+	relay.closeMachine("same");
+	await machineSeen.ended;
+	assert.equal(boxSeen.endReason(), undefined);
+	relay.closeBox("same");
+	await boxSeen.ended;
+	await box.close();
+	await machine.close();
 });
 
 async function waitFor(done: () => boolean): Promise<void> {

@@ -14,7 +14,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { SessionFrame } from "@earendil-works/pi-roam/v1/web/coding";
 import { waitFor } from "@testing-library/dom";
-import { ensure, moveTo, newSandbox, thisDevice } from "./frame.node.ts";
+import { addConnectedMachine, ensure, moveTo, newSandbox, thisDevice } from "./frame.node.ts";
 
 /** What the test's own server-side writes are by (its plugin source). */
 const BY = { kind: "plugin", plugin: "pi.testing" as PluginName } as const;
@@ -43,11 +43,16 @@ function rectOf(selector: string): Box | null {
 
 /** Starts a session in Team that works in a scratch folder on New sandbox. */
 async function sessionOnNewSandbox(page: ComponentPage, newSandboxId: string): Promise<SessionId> {
+	return sessionOnMachine(page, newSandboxId);
+}
+
+/** Starts a session in Team that works in a scratch folder on `machine`. */
+async function sessionOnMachine(page: ComponentPage, machine: string): Promise<SessionId> {
 	const made = await page.things.makeWorkspace({
 		kind: SessionWorkspace.name,
 		workspace: page.team,
 		name: "Fix login",
-		input: { model: null, location: { kind: "scratch", machine: newSandboxId } },
+		input: { model: null, location: { kind: "scratch", machine } },
 		by: BY,
 	});
 	return made as SessionId;
@@ -93,8 +98,8 @@ it("the frame appears on New sandbox, goes when the session moves elsewhere, and
 	const session = await sessionOnNewSandbox(page, newSandboxId);
 	page.render(<SessionFrame session={session} />);
 
-	// Before the box exists the frame names New sandbox.
-	await page.screen.findByText("sandbox · New sandbox");
+	// Before the box exists the frame names Hatchway's sandbox.
+	await page.screen.findByText("sandbox · Hatchway");
 	await waitFor(() =>
 		assert.equal(
 			document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox"),
@@ -133,7 +138,7 @@ it("the frame adds no layout and covers neither the message, the controls, the n
 	const newSandboxId = await newSandbox();
 	const session = await sessionOnNewSandbox(page, newSandboxId);
 	page.render(<SessionFrame session={session} />);
-	await page.screen.findByText("sandbox · New sandbox");
+	await page.screen.findByText("sandbox · Hatchway");
 	await settled();
 
 	const on = measure();
@@ -188,7 +193,7 @@ it("the frame adds no layout and covers neither the message, the controls, the n
 	// At 390px the frame still fits: inside the field, inside the screen, and the field still doesn't move.
 	await page.setViewport(PHONE);
 	await moveTo(session, newSandboxId, "/root");
-	await page.screen.findByText("sandbox · New sandbox");
+	await page.screen.findByText("sandbox · Hatchway");
 	await settled();
 	const phone = measure();
 	assert.ok(phone.field !== null && phone.frame !== null, "the field and the frame are drawn at 390px");
@@ -216,6 +221,44 @@ it("the frame adds no layout and covers neither the message, the controls, the n
 			`390px field ${side}: ${(phoneOff.field as Box)[side]} vs ${phoneField[side]}`,
 		);
 	}
+});
+
+it("a session on a connected computer shows the machine frame, and its long name stays inside the field at 390px", async () => {
+	const page = await componentPage({ as: "owner" });
+	const machine = await addConnectedMachine({ id: "m1", name: "m1-pro", platform: "linux", version: "1.0.0" });
+	const session = await sessionOnMachine(page, machine);
+	page.render(<SessionFrame session={session} />);
+	await page.screen.findByText("machine · m1-pro");
+	assert.equal(
+		document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-kind"),
+		"machine",
+	);
+	assert.equal(document.querySelector("[data-hatchway-sandbox-tab]")?.getAttribute("data-hatchway-sandbox-tab-kind"), "machine");
+	await settled();
+	const longName = "a-very-long-computer-name-".repeat(6);
+	await page.things.rename({ thing: machine, name: longName });
+	await page.setViewport(PHONE);
+	await page.screen.findByText(`machine · ${longName}`);
+	await settled();
+	const shown = measure();
+	assert.ok(shown.field !== null && shown.frame !== null && shown.label !== null);
+	const field = shown.field as Box;
+	const frame = shown.frame as Box;
+	assert.ok(frame.left >= field.left, "the machine tab starts inside the field at 390px");
+	assert.ok(frame.right <= field.right, "the machine tab ends inside the field at 390px");
+	assert.ok(frame.left >= 0 && frame.right <= window.innerWidth, "the machine tab stays on the screen at 390px");
+	assert.ok(field.left - 6 >= -0.5 && field.right + 6 <= window.innerWidth + 0.5, "the frame stays on screen");
+	assert.ok(shown.label.scrollWidth > shown.label.clientWidth, "the machine name is cut");
+	assert.ok(frame.width < field.width, "the machine tab is narrower than the field");
+
+	// On This device the machine frame goes.
+	await moveTo(session, await thisDevice(), "/");
+	await waitFor(() => assert.ok(rectOf("[data-hatchway-sandbox-tab]") === null, "the tab went"));
+	await waitFor(() =>
+		assert.equal(document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox"), null),
+	);
+	await page.loaded();
+	assert.ok(page.screen.queryByText(/^machine · /) === null, "no frame words on This device");
 });
 
 it("a long sandbox name is cut with an ellipsis, the tab staying inside the field", async () => {

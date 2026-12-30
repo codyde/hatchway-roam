@@ -1,7 +1,7 @@
 // The test process's side of settings.test.tsx: the steps of `page-steps.ts` this file's cases call.
 
 import type { ThingId } from "@earendil-works/pi-roam/v1";
-import type { SandboxId } from "../contract.ts";
+import type { ConnectedMachineId, NewRailwaySandboxId, SandboxId } from "../contract.ts";
 import * as steps from "./page-steps.ts";
 
 /** Signs this Mac in to Hatchway. */
@@ -17,6 +17,27 @@ export async function signedOut(): Promise<void> {
 /** The seeded New sandbox thing in Pi. */
 export async function newSandbox(): Promise<ThingId> {
 	return steps.newSandbox();
+}
+
+/** The seeded Railway sandbox thing in Pi. */
+export async function newRailwaySandbox(): Promise<NewRailwaySandboxId> {
+	return steps.newRailwaySandbox();
+}
+
+/** Links or unlinks Railway at the fake hub. */
+export async function setRailway(connected: boolean): Promise<void> {
+	await steps.setRailway(connected);
+}
+
+/** Adds a connected computer at the fake hub (through the sync) and answers its ConnectedMachine thing in Pi. */
+export async function addConnectedMachine(options: {
+	readonly id: string;
+	readonly name: string;
+	readonly platform?: string;
+	readonly version?: string;
+	readonly status?: string;
+}): Promise<ConnectedMachineId> {
+	return steps.addConnectedMachine(options);
 }
 
 /** The seeded Session defaults thing in Pi. */

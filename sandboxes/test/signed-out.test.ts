@@ -8,7 +8,7 @@ import { afterEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { TEST_MODEL_PROVIDER, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { NewSandbox } from "../contract.ts";
+import { NewRailwaySandbox, NewSandbox } from "../contract.ts";
 import { SandboxService } from "../own.ts";
 import { ROOT, sessionOnNewSandbox } from "./support.ts";
 
@@ -28,28 +28,44 @@ afterEach(async () => {
 	}
 });
 
-it("answers New sandbox unavailable while signed out, and ensure makes no sandbox", async () => {
+it("answers New sandbox and Railway sandbox unavailable while signed out, and ensure makes no sandbox", async () => {
 	dir = await mkdtemp(join(tmpdir(), "hatchway-signed-out-"));
 	process.env.HATCHWAY_ROAM_CONFIG = join(dir, "no-hub.json");
 	server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
 	const out = await server.host.root(async (ctx) => {
 		const things = await ctx.get(Things, {});
 		const pi = await things.pi({}, ctx);
-		const one = await ctx.get(OneThing, { kind: NewSandbox.name });
-		const id = await until(one.thing, (value) => value !== "", ctx);
-		const thing = await ctx.get(NewSandbox.contract, { workspace: pi, thing: id as never });
-		const status = await until(thing.status, (value) => value !== undefined, ctx);
-		const account = await until(thing.account, (value) => value !== undefined, ctx);
-		return { status, account };
+		const read = async (
+			kind: typeof NewSandbox.name | typeof NewRailwaySandbox.name,
+			contract: typeof NewSandbox.contract | typeof NewRailwaySandbox.contract,
+		) => {
+			const one = await ctx.get(OneThing, { kind });
+			const id = await until(one.thing, (value) => value !== "", ctx);
+			const thing = await ctx.get(contract, { workspace: pi, thing: id as never });
+			try {
+				return {
+					status: await until(thing.status, (value) => value !== undefined, ctx),
+					account: await until(thing.account, (value) => value !== undefined, ctx),
+				};
+			} finally {
+				thing.release();
+			}
+		};
+		return {
+			hatchway: await read(NewSandbox.name, NewSandbox.contract),
+			railway: await read(NewRailwaySandbox.name, NewRailwaySandbox.contract),
+		};
 	}, context);
-	assert.equal(out.status, "unavailable");
-	assert.equal(out.account, null);
+	assert.deepEqual(out.hatchway, { status: "unavailable", account: null });
+	assert.deepEqual(out.railway, { status: "unavailable", account: null });
 	const { session } = await sessionOnNewSandbox(server);
-	await assert.rejects(
-		server.host.root(async (ctx) => {
-			const service = await ctx.get(SandboxService, {});
-			return service.ensure({ session }, ctx);
-		}, context),
-		/isn't signed in to Hatchway/,
-	);
+	for (const provider of ["hatchway", "railway"] as const) {
+		await assert.rejects(
+			server.host.root(async (ctx) => {
+				const service = await ctx.get(SandboxService, {});
+				return service.ensure({ session, provider }, ctx);
+			}, context),
+			provider === "railway" ? /Railway|signed in/ : /isn't signed in to Hatchway/,
+		);
+	}
 });

@@ -1,6 +1,7 @@
 // The test process's steps the page tests share, imported by their `.node.ts` files: the Hatchway sign-in the page's
-// server reads, the seeded things (New sandbox, Session defaults, This device), a session's sandbox made for real at
-// the fake hub, its box's state there, and moving a session's conversation to a machine.
+// server reads, the seeded things (New sandbox, Railway sandbox, Session defaults, This device), a session's sandbox
+// made for real at the fake hub, its box's state there, the hub's connected computers and Railway link, and moving a
+// session's conversation to a machine.
 
 import {
 	BACKGROUND_CONTEXT as context,
@@ -12,9 +13,17 @@ import {
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { callerKey, OneThing, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, type SessionDefaultsId, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
-import { caseServer } from "@earendil-works/pi-roam/v1/testing";
-import { NewSandbox, type NewSandboxId, type SandboxId } from "../contract.ts";
-import { SandboxService, SandboxStore } from "../own.ts";
+import { caseServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import {
+	ConnectedMachine,
+	type ConnectedMachineId,
+	NewRailwaySandbox,
+	type NewRailwaySandboxId,
+	NewSandbox,
+	type NewSandboxId,
+	type SandboxId,
+} from "../contract.ts";
+import { MachineSync, SandboxService, SandboxStore } from "../own.ts";
 import { pageHub, signIn, signOut } from "./page-server.ts";
 
 /** Signs this Mac in to Hatchway (the fake hub's login, "cody"). */
@@ -40,6 +49,11 @@ export async function newSandbox(): Promise<NewSandboxId> {
 	return (await seedOf(NewSandbox.name)) as NewSandboxId;
 }
 
+/** The seeded Railway sandbox thing in Pi. */
+export async function newRailwaySandbox(): Promise<NewRailwaySandboxId> {
+	return (await seedOf(NewRailwaySandbox.name)) as NewRailwaySandboxId;
+}
+
 /** The seeded Session defaults thing in Pi. */
 export async function sessionDefaults(): Promise<SessionDefaultsId> {
 	return (await seedOf(SessionDefaultsKind.name)) as SessionDefaultsId;
@@ -54,7 +68,7 @@ export async function thisDevice(): Promise<MachineId> {
 export async function ensure(session: SessionId): Promise<SandboxId> {
 	return caseServer().host.root(async (ctx) => {
 		const service = await ctx.get(SandboxService, {});
-		return (await service.ensure({ session }, ctx)).sandbox;
+		return (await service.ensure({ session, provider: "hatchway" }, ctx)).sandbox;
 	}, context);
 }
 
@@ -84,6 +98,31 @@ export async function hubState(thing: SandboxId, state: string): Promise<void> {
 /** Makes the fake hub refuse every box operation (offline) or take them again. */
 export async function hubOffline(offline: boolean): Promise<void> {
 	pageHub().faults.offline = offline;
+}
+
+/** Links or unlinks Railway at the fake hub. */
+export async function setRailway(connected: boolean): Promise<void> {
+	pageHub().railway.connected = connected;
+}
+
+/** Adds a connected computer at the fake hub, wakes the sync and answers its ConnectedMachine thing in Pi. */
+export async function addConnectedMachine(options: {
+	readonly id: string;
+	readonly name: string;
+	readonly platform?: string;
+	readonly version?: string;
+	readonly status?: string;
+}): Promise<ConnectedMachineId> {
+	pageHub().addMachine(options);
+	await caseServer().host.root(async (ctx) => {
+		const sync = await ctx.get(MachineSync, {});
+		await sync.wake({}, ctx);
+	}, context);
+	const store = await thingsStore(caseServer().host, context);
+	const places = await store.placesIn(store.pi, context);
+	const place = places.find((row) => row.kind === ConnectedMachine.name && row.name === options.name);
+	if (place === undefined) throw new Error(`addConnectedMachine: no ConnectedMachine thing named ${options.name}`);
+	return place.thing as ConnectedMachineId;
 }
 
 /** Moves session `session`'s main conversation (and its default) to `folder` on machine `machine`, as the server. */

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { BoxFacts } from "./contract.ts";
-import type { Box, ExecAnswer, Hub, Tunnel } from "./hub.ts";
+import type { Box, ExecAnswer, Hub, HubMachine, Tunnel } from "./hub.ts";
 
 export type HubErrorKind = "signed-out" | "not-found" | "offline" | "limit" | "refused" | "unreachable";
 
@@ -38,6 +38,9 @@ const CHUNK = 256 * 1024;
 const HIGH_WATER = 1024 * 1024;
 const CREATE_VCPUS = 2;
 const CREATE_MEM_MIB = 4096;
+const MACHINE_OUTPUT_BYTES = 8 * 1024 * 1024;
+const RAILWAY_NOT_CONNECTED = "Railway isn't connected at Hatchway. Connect it in Hatchway's settings.";
+const MACHINE_OFFLINE = "That computer isn't connected to Hatchway right now.";
 
 type Login = { readonly url: string; readonly token: string };
 
@@ -103,12 +106,14 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 
 		async create(createOptions, context) {
 			const login = loginOrThrow();
-			const body = JSON.stringify({
+			const payload: Record<string, unknown> = {
 				name: createOptions.name,
 				vcpus: CREATE_VCPUS,
 				mem_mib: CREATE_MEM_MIB,
 				ephemeral: false,
-			});
+			};
+			if (createOptions.provider === "railway") payload.provider = "railway";
+			const body = JSON.stringify(payload);
 			const deadline = Date.now() + PENDING_TOTAL_MS;
 			while (true) {
 				const answer = await safe(
@@ -215,6 +220,84 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 					path: `/api/boxes/${encodeURIComponent(box)}/exec`,
 					body: JSON.stringify(payload),
 					timeoutMs: EXEC_TIMEOUT_MS + 15_000,
+				},
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			const record = isRecord(answer.json) ? answer.json : {};
+			return {
+				code: typeof record.exit_code === "number" ? record.exit_code : null,
+				stdout: typeof record.stdout === "string" ? record.stdout : "",
+				stderr: typeof record.stderr === "string" ? record.stderr : "",
+			};
+		},
+
+		async railway(context) {
+			let login: Login | undefined;
+			try {
+				login = config();
+			} catch (error) {
+				if (error instanceof HubError && error.kind === "refused") return null;
+				throw error;
+			}
+			if (login === undefined) return null;
+			const answer = await safe(
+				login,
+				{ method: "GET", path: "/api/integrations/railway", timeoutMs: GET_TIMEOUT_MS },
+				context,
+			);
+			if (answer.status === 401) return null;
+			if (answer.status === 404) return null;
+			if (!answer.ok) throw errorFrom(answer);
+			if (!isRecord(answer.json) || answer.json.connected !== true) return null;
+			const account = isRecord(answer.json.account) ? answer.json.account : undefined;
+			const name = textOf(account?.name);
+			const email = textOf(account?.email);
+			if (answer.json.status === "ok") return name ?? email ?? null;
+			return email ?? null;
+		},
+
+		async machines(context) {
+			const login = loginOrThrow();
+			const answer = await safe(login, { method: "GET", path: "/api/machines", timeoutMs: GET_TIMEOUT_MS }, context);
+			if (!answer.ok) throw errorFrom(answer);
+			if (!isRecord(answer.json) || !Array.isArray(answer.json.machines)) {
+				throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			}
+			const list = answer.json.machines;
+			const machines: HubMachine[] = [];
+			for (const raw of list) {
+				if (!isRecord(raw)) continue;
+				if (raw.box_id !== null && raw.box_id !== undefined) continue;
+				const id = textOf(raw.id);
+				if (id === undefined) continue;
+				const status = textOf(raw.status) ?? "";
+				machines.push({
+					id,
+					name: textOf(raw.name) ?? id,
+					platform: textOf(raw.platform) ?? "",
+					version: textOf(raw.version) ?? "",
+					online: status === "ready" || status === "working",
+				});
+			}
+			return machines;
+		},
+
+		async machineExec(machine, command, stdin, timeoutMs, context): Promise<ExecAnswer> {
+			const login = loginOrThrow();
+			const payload: Record<string, unknown> = {
+				command,
+				timeout_ms: timeoutMs,
+				max_output_bytes: MACHINE_OUTPUT_BYTES,
+			};
+			if (stdin !== undefined) payload.stdin_b64 = Buffer.from(stdin).toString("base64");
+			const answer = await once(
+				login,
+				{
+					method: "POST",
+					path: `/api/machines/${encodeURIComponent(machine)}/v1/exec`,
+					body: JSON.stringify(payload),
+					timeoutMs: timeoutMs + 15_000,
 				},
 				context,
 			);
@@ -594,12 +677,16 @@ function errorFrom(answer: RawAnswer): HubError {
 	const status = answer.status;
 	if (status === 401) return new HubError("signed-out", SIGNED_OUT);
 	if (status === 404) {
+		if (code === "railway_not_configured") return new HubError("refused", RAILWAY_NOT_CONNECTED);
 		if (code === "box_not_found") return new HubError("not-found", "The sandbox doesn't exist anymore.");
 		return new HubError("not-found", hubMessage ?? "The hub couldn't find that.");
 	}
+	if (status === 409 && code === "railway_not_connected") return new HubError("refused", RAILWAY_NOT_CONNECTED);
 	if (status === 429)
 		return new HubError("limit", "Hatchway is getting too many requests. Wait a moment and try again.");
 	if (status === 503) {
+		if (code === "machine_not_connected" || hubMessage === "machine is not connected")
+			return new HubError("offline", MACHINE_OFFLINE);
 		if (code === "runner_offline")
 			return new HubError("offline", "The sandbox's host is offline. Try again in a bit.");
 		if (code === "no_runners")
@@ -614,6 +701,12 @@ function errorFrom(answer: RawAnswer): HubError {
 	if (status === 502) return new HubError("unreachable", "Hatchway's host answered badly. Try again shortly.");
 	if (status >= 500) return new HubError("unreachable", "Hatchway hit a problem. Try again shortly.");
 	return new HubError("refused", hubMessage ?? "Hatchway refused the request.");
+}
+
+function textOf(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed === "" ? undefined : trimmed;
 }
 
 function shortText(text: string): string {

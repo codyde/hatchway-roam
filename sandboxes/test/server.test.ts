@@ -6,19 +6,23 @@ import { realpathSync } from "node:fs";
 import { afterEach, beforeEach, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type SessionId, until, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { NewSandbox, Sandbox } from "../contract.ts";
+import { NewRailwaySandbox, NewSandbox, Sandbox } from "../contract.ts";
 import { hubClient } from "../hub-client.ts";
 import { GONE_MESSAGE, SandboxService, SandboxStore } from "../own.ts";
 import {
 	archiveSession,
 	eventually,
+	newSandboxId,
 	type Running,
 	removeSession,
+	renameThing,
 	sandboxRow,
 	sessionLocation,
+	sessionOnNewRailwaySandbox,
 	sessionOnNewSandbox,
 	startRow,
 	startServer,
+	thingName,
 } from "./support.ts";
 
 let running: Running;
@@ -30,10 +34,10 @@ afterEach(async () => {
 });
 
 /** Calls the server's ensure for session `session` as the server itself would. */
-async function ensure(session: SessionId) {
+async function ensure(session: SessionId, provider: "hatchway" | "railway" = "hatchway") {
 	return running.server.host.root(async (ctx) => {
 		const service = await ctx.get(SandboxService, {});
-		return service.ensure({ session }, ctx);
+		return service.ensure({ session, provider }, ctx);
 	}, context);
 }
 
@@ -101,11 +105,11 @@ it("keeps the shared job when its first caller leaves, and the next caller gets 
 		const service = await ctx.get(SandboxService, {});
 		const store = await ctx.get(SandboxStore, {});
 		const left = new AbortController();
-		const first = service.ensure({ session }, withAbortSignal(left.signal, ctx));
+		const first = service.ensure({ session, provider: "hatchway" }, withAbortSignal(left.signal, ctx));
 		await eventually(async () => (await store.startOf({ session }, ctx)) !== null);
 		left.abort(new Error("the caller left"));
 		await assert.rejects(first);
-		return service.ensure({ session }, ctx);
+		return service.ensure({ session, provider: "hatchway" }, ctx);
 	}, context);
 	assert.equal(running.fake.counts.creates, 1);
 	const row = await sandboxRow(running.server, session);
@@ -255,4 +259,98 @@ it("nap, wake and remove act on the box at the hub and keep its facts", async ()
 	}, context);
 	assert.equal(running.fake.boxes.has(row.box), false);
 	assert.equal((await sandboxRow(running.server, session))?.facts.state, "gone");
+});
+
+it("serves Railway sandbox as New sandbox with the Railway account and provider", async () => {
+	// Not linked yet: unavailable, with no account.
+	const before = await railwayState("unavailable");
+	assert.deepEqual(before, { account: null, status: "unavailable" });
+	await running.close();
+	running = await startServer({}, (fake) => {
+		fake.railway.connected = true;
+	});
+	assert.deepEqual(await railwayState("ready"), { account: "Cody", status: "ready" });
+});
+
+/** The seeded Railway sandbox thing's account and status once its status is `want`. */
+async function railwayState(want: string): Promise<{ account: string | null; status: string }> {
+	return running.server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const pi = await things.pi({}, ctx);
+		const one = await ctx.get(OneThing, { kind: NewRailwaySandbox.name });
+		const id = await until(one.thing, (value) => value !== "", ctx);
+		const thing = await ctx.get(NewRailwaySandbox.contract, { workspace: pi, thing: id as never });
+		try {
+			const status = await until(thing.status, (value) => value === want, ctx);
+			return { account: await until(thing.account, (value) => value !== undefined, ctx), status };
+		} finally {
+			thing.release();
+		}
+	}, context);
+}
+
+it("makes a Railway sandbox at the provider first used, and a later Hatchway use keeps it", async () => {
+	await running.close();
+	running = await startServer({}, (fake) => {
+		fake.railway.connected = true;
+	});
+	const { session } = await sessionOnNewRailwaySandbox(running.server);
+	const made = await ensure(session, "railway");
+	assert.equal(running.fake.counts.creates, 1);
+	const row = await sandboxRow(running.server, session);
+	assert.ok(row !== null);
+	assert.equal(running.fake.boxes.get(row.box)?.provider, "railway");
+	assert.equal(running.fake.createBodies[0]?.provider, "railway");
+	const start = await startRow(running.server, session);
+	assert.equal(start?.provider, "railway");
+	// A second location on New sandbox asks Hatchway: the session keeps its one Railway sandbox.
+	const again = await ensure(session, "hatchway");
+	assert.deepEqual(again, made);
+	assert.equal(running.fake.counts.creates, 1);
+});
+
+it("resumes a Railway start with the same provider and key after a restart", async () => {
+	await running.close();
+	running = await startServer({}, (fake) => {
+		fake.railway.connected = true;
+	});
+	const { session } = await sessionOnNewRailwaySandbox(running.server);
+	running.fake.faults.createDelayMs = 400;
+	const before = running.fake.counts.requests;
+	const first = ensure(session, "railway").catch((error: unknown) => error);
+	await eventually(() => running.fake.counts.requests > before);
+	await running.restart();
+	await first;
+	running.fake.faults.createDelayMs = 0;
+	const answer = await ensure(session, "hatchway");
+	assert.equal(running.fake.counts.creates, 1);
+	const row = await sandboxRow(running.server, session);
+	assert.equal(row?.thing, answer.sandbox);
+	assert.equal(running.fake.boxes.get(row?.box ?? "")?.provider, "railway");
+	assert.ok(running.fake.createBodies.length > 0);
+	assert.equal(
+		running.fake.createBodies.every((body) => body.provider === "railway"),
+		true,
+	);
+	assert.equal((await startRow(running.server, session))?.provider, "railway");
+});
+
+it("renames the seeded New sandbox thing once, only while it still has the old name", async () => {
+	const id = await newSandboxId(running.server);
+	assert.equal(await thingName(running.server, id), "Hatchway sandbox");
+	await renameThing(running.server, id, "New sandbox");
+	await running.restart();
+	await eventually(async () => (await thingName(running.server, id)) === "Hatchway sandbox");
+	await renameThing(running.server, id, "My sandbox");
+	await running.restart();
+	// A name someone chose is left alone.
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	assert.equal(await thingName(running.server, id), "My sandbox");
+});
+
+it("fails to make a Railway sandbox while Railway isn't linked, keeping no box", async () => {
+	// A session on Railway sandbox whose hub has no Railway link fails with the hub's words and makes no box.
+	const { session } = await sessionOnNewRailwaySandbox(running.server);
+	await assert.rejects(ensure(session, "railway"), /Railway|signed in/);
+	assert.equal(running.fake.counts.creates, 0);
 });

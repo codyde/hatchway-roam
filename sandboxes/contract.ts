@@ -25,7 +25,7 @@ import { sandboxesPlugin } from "./plugin.ts";
 export const NewSandbox = sandboxesPlugin.thing("new", {
 	implements: Machine,
 	version: 1,
-	seed: { name: "New sandbox", input: {} },
+	seed: { name: "Hatchway sandbox", input: {} },
 	input: obj({}),
 	state: { account: union([str(), nul()]) },
 	ticks: {},
