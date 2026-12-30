@@ -6,7 +6,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { BoxFacts } from "./contract.ts";
-import type { Box, ExecAnswer, Hub, HubMachine, Tunnel } from "./hub.ts";
+import type {
+	Box,
+	ExecAnswer,
+	Exposure,
+	ExposureVisibility,
+	Hub,
+	HubMachine,
+	Tunnel,
+} from "./hub.ts";
 
 export type HubErrorKind = "signed-out" | "not-found" | "offline" | "limit" | "refused" | "unreachable";
 
@@ -47,7 +55,7 @@ type Login = { readonly url: string; readonly token: string };
 type RawAnswer = { readonly status: number; readonly ok: boolean; readonly json: unknown; readonly text: string };
 
 type HubRequest = {
-	readonly method: "GET" | "POST" | "DELETE";
+	readonly method: "GET" | "POST" | "PATCH" | "DELETE";
 	readonly path: string;
 	readonly body?: string;
 	readonly headers?: Record<string, string>;
@@ -308,6 +316,84 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 				stdout: typeof record.stdout === "string" ? record.stdout : "",
 				stderr: typeof record.stderr === "string" ? record.stderr : "",
 			};
+		},
+
+		async exposures(context) {
+			const login = loginOrThrow();
+			const answer = await safe(
+				login,
+				{ method: "GET", path: "/api/exposures", timeoutMs: GET_TIMEOUT_MS },
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			if (!Array.isArray(answer.json)) throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			const rows: Exposure[] = [];
+			for (const raw of answer.json) {
+				const row = parseExposure(raw);
+				if (row !== undefined) rows.push(row);
+			}
+			return rows;
+		},
+
+		async createExposure(request, context) {
+			const login = loginOrThrow();
+			const payload: Record<string, unknown> = {
+				box: request.box,
+				port: request.port,
+				name: request.name,
+				visibility: request.visibility,
+			};
+			const answer = await safe(
+				login,
+				{
+					method: "POST",
+					path: "/api/exposures",
+					body: JSON.stringify(payload),
+					headers: { "idempotency-key": request.key },
+					timeoutMs: ACTION_TIMEOUT_MS,
+				},
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			const row = parseExposure(answer.json);
+			if (row === undefined) throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			return row;
+		},
+
+		async patchExposure(id, change, context) {
+			const login = loginOrThrow();
+			const payload: Record<string, unknown> = {};
+			if (change.port !== undefined) payload.port = change.port;
+			if (change.visibility !== undefined) payload.visibility = change.visibility;
+			const answer = await safe(
+				login,
+				{
+					method: "PATCH",
+					path: `/api/exposures/${encodeURIComponent(id)}`,
+					body: JSON.stringify(payload),
+					timeoutMs: ACTION_TIMEOUT_MS,
+				},
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			const row = parseExposure(answer.json);
+			if (row === undefined) throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			return row;
+		},
+
+		async removeExposure(id, context) {
+			const login = loginOrThrow();
+			const answer = await safe(
+				login,
+				{
+					method: "DELETE",
+					path: `/api/exposures/${encodeURIComponent(id)}`,
+					timeoutMs: ACTION_TIMEOUT_MS,
+				},
+				context,
+			);
+			if (answer.status === 404 && codeOf(answer) === "preview_not_found") return;
+			if (!answer.ok) throw errorFrom(answer);
 		},
 
 		async tunnel(box, port, events, context): Promise<Tunnel> {
@@ -679,6 +765,7 @@ function errorFrom(answer: RawAnswer): HubError {
 	if (status === 404) {
 		if (code === "railway_not_configured") return new HubError("refused", RAILWAY_NOT_CONNECTED);
 		if (code === "box_not_found") return new HubError("not-found", "The sandbox doesn't exist anymore.");
+		if (code === "preview_not_found") return new HubError("not-found", "That public link doesn't exist anymore.");
 		return new HubError("not-found", hubMessage ?? "The hub couldn't find that.");
 	}
 	if (status === 409 && code === "railway_not_connected") return new HubError("refused", RAILWAY_NOT_CONNECTED);
@@ -731,6 +818,29 @@ function parseBox(value: unknown): Box {
 	const offlineSince = record.runner_offline_since;
 	const online = record.unavailable !== true && (offlineSince === null || offlineSince === undefined);
 	return { id, name: display, facts: { state, vcpus, memMib, runner, online } };
+}
+
+/** A hub exposure row as the plugin uses it; `undefined` for a row without an id. */
+function parseExposure(value: unknown): Exposure | undefined {
+	if (!isRecord(value)) return undefined;
+	const id = textOf(value.id);
+	if (id === undefined) return undefined;
+	const name = textOf(value.name) ?? id;
+	const hostname = textOf(value.hostname) ?? "";
+	const port = typeof value.port === "number" ? Math.trunc(value.port) : 0;
+	const visibility: ExposureVisibility = value.visibility === "public" ? "public" : "private";
+	const url = visibility === "public" && typeof value.url === "string" && value.url !== "" ? value.url : null;
+	return {
+		id,
+		name,
+		hostname,
+		url,
+		port,
+		visibility,
+		box: textOf(value.box) ?? "",
+		boxId: textOf(value.box_id) ?? "",
+		runnerOnline: value.runner_online !== false,
+	};
 }
 
 function mapState(state: string): BoxFacts["state"] {

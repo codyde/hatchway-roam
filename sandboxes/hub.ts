@@ -18,6 +18,22 @@ export type HubMachine = {
 
 export type ExecAnswer = { readonly code: number | null; readonly stdout: string; readonly stderr: string };
 
+/** Whether an exposure is served to anyone (`public`) or not; private ones have no `url`. */
+export type ExposureVisibility = "public" | "private";
+
+/** One of a sandbox's exposed ports at the hub: its name under the preview domain and, public, its address. */
+export type Exposure = {
+	readonly id: string;
+	readonly name: string;
+	readonly hostname: string;
+	readonly url: string | null;
+	readonly port: number;
+	readonly visibility: ExposureVisibility;
+	readonly box: string;
+	readonly boxId: string;
+	readonly runnerOnline: boolean;
+};
+
 /** A raw byte stream to a port of a sandbox, through the hub's tunnel. */
 export type Tunnel = {
 	write(data: Uint8Array): void;
@@ -54,4 +70,25 @@ export type Hub = {
 	): Promise<ExecAnswer>;
 	/** Opens a tunnel to `port`, waking it; rejects when nothing listens there. */
 	tunnel(box: string, port: number, events: TunnelEvents, context: Context): Promise<Tunnel>;
+	/** The account's exposures, from every runner. */
+	exposures(context: Context): Promise<readonly Exposure[]>;
+	/** A public exposure of `port` of `box` under `name`; `key` makes a retry answer the first result. */
+	createExposure(
+		request: {
+			readonly box: string;
+			readonly port: number;
+			readonly name: string;
+			readonly visibility: ExposureVisibility;
+			readonly key: string;
+		},
+		context: Context,
+	): Promise<Exposure>;
+	/** Changes an exposure's port or visibility. */
+	patchExposure(
+		id: string,
+		change: { readonly port?: number; readonly visibility?: ExposureVisibility },
+		context: Context,
+	): Promise<Exposure>;
+	/** Deletes an exposure; nothing happens for one gone. */
+	removeExposure(id: string, context: Context): Promise<void>;
 };

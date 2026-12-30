@@ -50,6 +50,21 @@ export type FakeCounts = {
 	tunnelsClosed: number;
 	tunnelsRefused: number;
 	machineExecs: number;
+	exposuresCreated: number;
+	exposuresChanged: number;
+	exposuresRemoved: number;
+};
+
+/** One public exposure of a box's port, as the hub keeps it. */
+export type FakeExposure = {
+	readonly id: string;
+	readonly name: string;
+	readonly hostname: string;
+	readonly url: string | null;
+	port: number;
+	visibility: "public" | "private";
+	readonly boxId: string;
+	readonly boxName: string;
 };
 
 export type FakeBox = {
@@ -130,6 +145,8 @@ export type FakeHub = {
 	home(box: string): string | undefined;
 	/** Tunnels open right now. */
 	tunnels(): number;
+	/** The exposures the hub keeps, by id. */
+	readonly exposures: ReadonlyMap<string, FakeExposure>;
 	close(): Promise<void>;
 };
 
@@ -196,6 +213,9 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const openTunnels = new Set<Tunnel>();
 	const hanging = new Set<Socket>();
 	const children = new Set<() => void>();
+	const exposures = new Map<string, FakeExposure>();
+	const exposureKeys = new Map<string, { readonly hash: string; readonly status: number; readonly body: string }>();
+	let nextExposure = 0;
 	const faults: FakeFaults = {
 		offline: false,
 		createPending: 0,
@@ -219,6 +239,9 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		tunnelsClosed: 0,
 		tunnelsRefused: 0,
 		machineExecs: 0,
+		exposuresCreated: 0,
+		exposuresChanged: 0,
+		exposuresRemoved: 0,
 	};
 	const execEnv: Record<string, string> = { ...(options.execEnv ?? {}) };
 	let nextBox = 0;
@@ -754,6 +777,10 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			apiError(res, 404, "no such relay route");
 			return;
 		}
+		if (parts[0] === "api" && parts[1] === "exposures") {
+			await handleExposures(req, res, url, parts);
+			return;
+		}
 		if (parts[0] !== "api" || parts[1] !== "boxes") {
 			apiError(res, 404, "not found");
 			return;
@@ -832,6 +859,243 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				sendJson(res, 200, boxJson(box));
 				return;
 			}
+		}
+		apiError(res, 404, "not found");
+	};
+
+	const DANGEROUS_PORTS: readonly (readonly [number, string])[] = [
+		[22, "SSH"],
+		[3389, "RDP"],
+		[5900, "VNC"],
+		[5901, "VNC"],
+		[6080, "noVNC"],
+		[9222, "Chrome DevTools"],
+		[11435, "LLM gateway"],
+		[11436, "MCP server"],
+	];
+	const RESERVED_LABELS = [
+		"mcp",
+		"hub",
+		"www",
+		"api",
+		"app",
+		"admin",
+		"auth",
+		"oauth",
+		"static",
+		"mail",
+		"status",
+		"docs",
+	];
+	const exposureJson = (e: FakeExposure) => ({
+		id: e.id,
+		name: e.name,
+		hostname: e.hostname,
+		url: e.visibility === "public" ? (e.url ?? `https://${e.hostname}/`) : null,
+		port: e.port,
+		visibility: e.visibility,
+		box: e.boxName,
+		box_id: e.boxId,
+		runner_online: !faults.offline,
+	});
+	const findExposure = (ref: string): FakeExposure | undefined => {
+		const byId = exposures.get(ref);
+		if (byId !== undefined) return byId;
+		for (const e of exposures.values()) if (e.name === ref || e.hostname === ref) return e;
+		return undefined;
+	};
+	const checkPortVisibility = (port: number, visibility: "public" | "private"): string | undefined => {
+		if (visibility === "private") return undefined;
+		const found = DANGEROUS_PORTS.find(([p]) => p === port);
+		if (found === undefined) return undefined;
+		return `port ${port} (${found[1]}) can't be exposed ${visibility}: it gives control of the box; use a private exposure or \`rungate forward ${port} <box>\``;
+	};
+	const checkLabel = (raw: string): string | undefined => {
+		const l = raw.trim().toLowerCase();
+		if (l.includes(".")) return `preview name '${raw}' must be a single label like 'my-app' (no dots)`;
+		const ok =
+			l.length >= 1 &&
+			l.length <= 63 &&
+			[...l].every((c) => (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-") &&
+			!l.startsWith("-") &&
+			!l.endsWith("-");
+		if (!ok)
+			return `preview name '${raw}' must be 1-63 letters, digits and '-', not starting or ending with '-'`;
+		if (RESERVED_LABELS.includes(l)) return `preview name '${l}' is reserved; pick another name`;
+		return undefined;
+	};
+	const defaultLabel = (boxName: string): string => {
+		const base = boxName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+		const head = (base === "" ? "preview" : base).slice(0, 63 - "-cody".length).replace(/-+$/g, "");
+		return `${head}-cody`;
+	};
+	const handleExposures = async (
+		req: IncomingMessage,
+		res: ServerResponse,
+		url: URL,
+		parts: string[],
+	): Promise<void> => {
+		if (parts.length === 2 && req.method === "GET") {
+			const rows = [...exposures.values()].sort((a, b) => (a.hostname < b.hostname ? -1 : a.hostname > b.hostname ? 1 : 0));
+			sendJson(res, 200, rows.map(exposureJson));
+			return;
+		}
+		if (parts.length === 2 && req.method === "POST") {
+			const raw = await readBody(req);
+			const keyHeader = req.headers["idempotency-key"];
+			const key = Array.isArray(keyHeader) ? keyHeader[0] : keyHeader;
+			const hash = createHash("sha256").update(raw).digest("hex");
+			const stored = key === undefined || key === "" ? undefined : exposureKeys.get(key);
+			if (stored !== undefined) {
+				if (stored.hash !== hash) {
+					apiError(res, 422, "idempotency key reused with a different request", "idempotency_mismatch");
+					return;
+				}
+				writeAnswer(res, stored.status, stored.body);
+				return;
+			}
+			const finish = (status: number, body: string) => {
+				if (key !== undefined && key !== "" && status < 500) exposureKeys.set(key, { hash, status, body });
+				writeAnswer(res, status, body);
+			};
+			let body: { box?: unknown; port?: unknown; name?: unknown; visibility?: unknown };
+			try {
+				body = JSON.parse(raw.toString("utf8")) as typeof body;
+			} catch {
+				finish(400, JSON.stringify({ error: "invalid JSON body" }));
+				return;
+			}
+			const boxRef = typeof body.box === "string" ? body.box.trim() : "";
+			const box = findBox(boxRef);
+			if (box === undefined) {
+				finish(404, JSON.stringify({ error: `no such box: ${boxRef}`, code: "box_not_found", box: boxRef }));
+				return;
+			}
+			const port = typeof body.port === "number" ? Math.trunc(body.port) : 0;
+			if (port < 1 || port > 65535) {
+				finish(400, JSON.stringify({ error: "port must be 1-65535" }));
+				return;
+			}
+			const visibility = body.visibility === undefined ? "private" : body.visibility;
+			if (visibility !== "public" && visibility !== "private") {
+				finish(400, JSON.stringify({ error: 'visibility must be "public", "private" or "authenticated"' }));
+				return;
+			}
+			if (faults.offline) {
+				finish(503, JSON.stringify({ error: `box "${box.id}" is on runner "${RUNNER}", which is offline`, code: "runner_offline" }));
+				return;
+			}
+			const refusedPort = checkPortVisibility(port, visibility);
+			if (refusedPort !== undefined) {
+				finish(400, JSON.stringify({ error: refusedPort }));
+				return;
+			}
+			const wanted = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : defaultLabel(box.name);
+			const labelProblem = checkLabel(wanted);
+			if (labelProblem !== undefined) {
+				finish(400, JSON.stringify({ error: labelProblem }));
+				return;
+			}
+			const label = wanted.trim().toLowerCase();
+			const hostname = `${label}.hatchway.run`;
+			if ([...exposures.values()].some((e) => e.hostname === hostname)) {
+				finish(
+					409,
+					JSON.stringify({
+						error: `hostname "${hostname}" is already in use on runner "${RUNNER}"`,
+						code: "hostname_taken",
+						runner: RUNNER,
+						hostname,
+					}),
+				);
+				return;
+			}
+			if (box.state === "suspended") {
+				box.state = "running";
+				counts.resumes += 1;
+			}
+			nextExposure += 1;
+			const made: FakeExposure = {
+				id: `ex-${nextExposure}`,
+				name: label,
+				hostname,
+				url: `https://${hostname}/`,
+				port,
+				visibility,
+				boxId: box.id,
+				boxName: box.name,
+			};
+			exposures.set(made.id, made);
+			counts.exposuresCreated += 1;
+			finish(201, JSON.stringify(exposureJson(made)));
+			return;
+		}
+		const ref = parts[2];
+		if (ref === undefined) {
+			apiError(res, 404, "not found");
+			return;
+		}
+		const found = findExposure(ref);
+		if (req.method === "GET" && parts.length === 3) {
+			if (found === undefined) {
+				apiError(res, 404, `no such exposure: ${ref.trim()}`, "preview_not_found");
+				return;
+			}
+			sendJson(res, 200, exposureJson(found));
+			return;
+		}
+		if (req.method === "PATCH" && parts.length === 3) {
+			if (found === undefined) {
+				apiError(res, 404, `no such exposure: ${ref.trim()}`, "preview_not_found");
+				return;
+			}
+			const raw = await readBody(req);
+			let body: { port?: unknown; visibility?: unknown };
+			try {
+				body = JSON.parse(raw.toString("utf8")) as typeof body;
+			} catch {
+				apiError(res, 400, "invalid JSON body");
+				return;
+			}
+			if (body.port === undefined && body.visibility === undefined) {
+				apiError(res, 400, "nothing to change: pass port, visibility or health_path");
+				return;
+			}
+			if (faults.offline) {
+				apiError(res, 503, `box "${found.boxId}" is on runner "${RUNNER}", which is offline`, "runner_offline");
+				return;
+			}
+			const port = body.port === undefined ? found.port : typeof body.port === "number" ? Math.trunc(body.port) : 0;
+			if (port < 1 || port > 65535) {
+				apiError(res, 400, "port must be 1-65535");
+				return;
+			}
+			const visibility =
+				body.visibility === undefined ? found.visibility : body.visibility === "public" ? "public" : body.visibility === "private" ? "private" : undefined;
+			if (visibility === undefined) {
+				apiError(res, 400, 'visibility must be "public", "private" or "authenticated"');
+				return;
+			}
+			const refusedPort = checkPortVisibility(port, visibility);
+			if (refusedPort !== undefined) {
+				apiError(res, 400, refusedPort);
+				return;
+			}
+			found.port = port;
+			found.visibility = visibility;
+			counts.exposuresChanged += 1;
+			sendJson(res, 200, exposureJson(found));
+			return;
+		}
+		if (req.method === "DELETE" && parts.length === 3) {
+			if (found === undefined) {
+				apiError(res, 404, `no such exposure: ${ref.trim()}`, "preview_not_found");
+				return;
+			}
+			exposures.delete(found.id);
+			counts.exposuresRemoved += 1;
+			sendJson(res, 200, exposureJson(found));
+			return;
 		}
 		apiError(res, 404, "not found");
 	};
@@ -1073,6 +1337,10 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				client.on("error", () => hanging.delete(client));
 				return;
 			}
+			if (box.state === "suspended") {
+				box.state = "running";
+				counts.resumes += 1;
+			}
 			if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535) {
 				rejectUpgrade(client, 400, "bad port");
 				return;
@@ -1187,6 +1455,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		execEnv,
 		boxes,
 		createBodies,
+		exposures,
 		railway,
 		machines,
 		addMachine,
