@@ -1,5 +1,5 @@
 // The sandbox frame: Hatchway Desktop's outline around a session's message box, while the conversation's composer
-// works on a Sandbox (its own), on New sandbox or on a connected computer. A composer part of the `below` slot, where
+// works on a Sandbox (its own), on New sandbox, on a Workspace (until its sandbox has its name) or on a connected computer. A composer part of the `below` slot, where
 // it draws nothing: it marks the composer's field (`data-hatchway-sandbox`) for `frame.css` to draw the border, glow
 // and corner marks over, and draws the tab (the mark and its words) inside the field, absolutely placed, so neither
 // adds any layout. On a start screen no hook says where the session will work: the sentence over the field does, and
@@ -12,7 +12,7 @@ import { createPortal, useMessages, useTargetNames } from "@earendil-works/pi-ro
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useState } from "react";
-import { NewRailwaySandbox, NewSandbox, Sandbox } from "./contract.ts";
+import { NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
 import { useStartWhere } from "./where-menu.tsx";
@@ -41,6 +41,8 @@ function StartFrame({ workspace }: { readonly workspace: Parameters<typeof useSt
 			return <FrameMark kind="sandbox" label={t("frameLabel", t("whereHatchway"))} />;
 		case "railway":
 			return <FrameMark kind="sandbox" label={t("frameLabel", t("whereRailway"))} />;
+		case "workspace":
+			return <FrameMark kind="sandbox" label={t("frameLabel", where.name)} />;
 		case "machine":
 			return <FrameMark kind="machine" label={t("frameMachine", where.name)} />;
 	}
@@ -71,6 +73,8 @@ function ConversationFrame({
 	if (named.kind === NewSandbox.name) return <FrameMark kind="sandbox" label={t("frameLabel", t("whereHatchway"))} />;
 	if (named.kind === NewRailwaySandbox.name)
 		return <FrameMark kind="sandbox" label={t("frameLabel", t("whereRailway"))} />;
+	// A workspace: the frame names it until the session's sandbox has its own name.
+	if (named.kind === Workspace.name) return <FrameMark kind="sandbox" label={t("frameLabel", named.name)} />;
 	// A connected computer, an SSH host, a Radius machine or any other computer: the same frame, a machine's words.
 	return <FrameMark kind="machine" label={t("frameMachine", named.name)} />;
 }

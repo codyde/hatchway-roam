@@ -7,3 +7,4 @@
 - Hatchway Desktop's sandbox frame around a session's message box while its shown conversation works on a sandbox or on New sandbox: a tinted border with corner marks, a soft glow and a tab reading `sandbox · <name>` (from Pi Roam's information tokens, so it reads in Pi Roam's look and in every Hatchway Look theme; it adds no layout and respects reduced motion).
 - Hatchway's cube as the kinds' icon.
 - A dropdown for where a session works: this Mac, a connected computer, or a new Hatchway or Railway sandbox.
+- Workspaces: the account's Hatchway workspaces as things in Global, under **From a workspace** in the dropdown; a session started on one gets a copy of its template in its repository folder; the workspace's Settings with Rebuild behind a question and New project from this workspace; a failed fast-forward as a note for the agents.

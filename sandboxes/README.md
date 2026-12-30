@@ -19,6 +19,22 @@ one session. Away from this Mac, the message box gets a frame naming where the s
 
 This Mac must be signed in to Hatchway (`hatchway login`, or Hatchway Desktop).
 
+## Workspaces
+
+The account's Hatchway workspaces are kept in Global as **Hatchway workspace** things, one per workspace, by a sync
+once a minute while signed in. A workspace is shown in the dropdown under **From a workspace**, with its name and its
+repository; one still building or failed is shown, not choosable, with why. Choosing it starts sessions on a copy of its
+template, in its repository folder (`/root/work/<repo>`): the first message makes the sandbox at Hatchway and moves the
+session onto it. The fast-forward to the newest commit is best effort: a failed one reaches the agents as a note, never
+an error.
+
+A workspace's Settings show its repository (all of them when several), its state in words, when its template was built,
+how many commits behind it is, a note when the settings changed since the last build, **Rebuild** behind a question
+(the old template keeps serving until the new one is ready), **New project from this workspace**, and a link to
+hatchway.run. A project made from it is an ordinary project whose folder is on the workspace's machine, so its sessions
+start from the workspace by default. Making and editing workspaces stays at Hatchway. Agents read the workspace's notes
+at `/root/work/AGENTS.md` and the repository's own `AGENTS.md` through Pi's prompt plugin.
+
 ## Connected computers
 
 A session works directly on the computer, as the user Hatchway runs as there, with all that user may do. Its helper is
