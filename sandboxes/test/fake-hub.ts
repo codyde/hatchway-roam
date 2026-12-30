@@ -34,6 +34,8 @@ export type FakeFaults = {
 	machineOffline: boolean;
 	/** The next N machine exec requests run and then drop the connection without answering. */
 	machineDrops: number;
+	/** Workspace routes answer 404 workspaces_disabled, as a hub with workspaces off does. */
+	workspacesDisabled: boolean;
 };
 
 /** Request and operation counters, live. */
@@ -50,6 +52,8 @@ export type FakeCounts = {
 	tunnelsClosed: number;
 	tunnelsRefused: number;
 	machineExecs: number;
+	workspaceSandboxes: number;
+	workspaceRefreshes: number;
 };
 
 export type FakeBox = {
@@ -62,6 +66,8 @@ export type FakeBox = {
 	readonly memMib: number;
 	readonly runner: string;
 	readonly provider: "hatchway" | "railway";
+	/** The workspace this box is a copy of, if any. */
+	readonly workspace: string | null;
 };
 
 /** One of the account's connected computers; machine exec runs for real with `home` as HOME. */
@@ -84,6 +90,52 @@ export type FakeRailway = {
 	status: string;
 	name: string;
 	email: string;
+};
+
+/** One of the account's workspaces: its template's standing and the notes a sandbox of it starts with. */
+export type FakeWorkspace = {
+	readonly id: string;
+	name: string;
+	description: string;
+	readonly repo: string;
+	repos: readonly string[];
+	readonly repoDir: string;
+	/** Written to `/root/work/AGENTS.md` of every sandbox of this workspace. */
+	notes: string;
+	/** Written to the repository's own `AGENTS.md` in every sandbox of this workspace. */
+	agents: string;
+	state: "provisioning" | "ready" | "refreshing" | "error" | "deleting";
+	error: string | null;
+	step: string | null;
+	behind: number | null;
+	rebuildNeeded: boolean;
+	readonly vcpus: number;
+	readonly memMib: number;
+	readonly diskMib: number;
+	/** When the template was built (Unix seconds); `null` while there is no finished template. */
+	builtAt: number | null;
+	commit: string | null;
+	/** Why the fast-forward to the newest commit fails for new sandboxes; `null` when it works. */
+	syncError: string | null;
+};
+
+export type FakeWorkspaceOptions = {
+	readonly id?: string;
+	readonly name?: string;
+	readonly description?: string;
+	readonly repo?: string;
+	readonly repos?: readonly string[];
+	readonly state?: FakeWorkspace["state"];
+	readonly builtAt?: number | null;
+	readonly commit?: string | null;
+	readonly notes?: string;
+	readonly agents?: string;
+	readonly syncError?: string | null;
+	readonly behind?: number | null;
+	readonly rebuildNeeded?: boolean;
+	readonly vcpus?: number;
+	readonly memMib?: number;
+	readonly diskMib?: number;
 };
 
 export type FakeMachineOptions = {
@@ -126,6 +178,10 @@ export type FakeHub = {
 	readonly machines: ReadonlyMap<string, FakeMachine>;
 	/** Adds a connected computer to the account; its home is a fresh temp folder. */
 	addMachine(options?: FakeMachineOptions): FakeMachine;
+	/** The account's workspaces, by id. */
+	readonly workspaces: ReadonlyMap<string, FakeWorkspace>;
+	/** Adds a workspace to the account; ready with a finished template unless told otherwise. */
+	addWorkspace(options?: FakeWorkspaceOptions): FakeWorkspace;
 	/** A box's home folder, by id or name. */
 	home(box: string): string | undefined;
 	/** Tunnels open right now. */
@@ -183,6 +239,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const token = options.token ?? "test-token";
 	const boxes = new Map<string, FakeBox>();
 	const machines = new Map<string, FakeMachine>();
+	const workspaces = new Map<string, FakeWorkspace>();
 	const railway: FakeRailway = {
 		configured: true,
 		connected: false,
@@ -205,6 +262,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		trashUnsupported: false,
 		machineOffline: false,
 		machineDrops: 0,
+		workspacesDisabled: false,
 	};
 	const counts: FakeCounts = {
 		requests: 0,
@@ -219,10 +277,13 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		tunnelsClosed: 0,
 		tunnelsRefused: 0,
 		machineExecs: 0,
+		workspaceSandboxes: 0,
+		workspaceRefreshes: 0,
 	};
 	const execEnv: Record<string, string> = { ...(options.execEnv ?? {}) };
 	let nextBox = 0;
 	let nextMachine = 0;
+	let nextWorkspace = 0;
 
 	const findBox = (ref: string): FakeBox | undefined => {
 		const byId = boxes.get(ref);
@@ -303,6 +364,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			memMib: typeof body.mem_mib === "number" ? body.mem_mib : 4096,
 			runner: RUNNER,
 			provider: body.provider === "railway" ? "railway" : "hatchway",
+			workspace: typeof body.workspace === "string" ? body.workspace : null,
 		};
 		boxes.set(id, box);
 		counts.creates += 1;
@@ -326,6 +388,42 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		};
 		machines.set(id, machine);
 		return machine;
+	};
+
+	const addWorkspace = (options: FakeWorkspaceOptions = {}): FakeWorkspace => {
+		nextWorkspace += 1;
+		const id = options.id ?? `ws-${nextWorkspace}`;
+		const repo = options.repo ?? "codyde/railgate";
+		const repoName = repo.split("/").pop() ?? repo;
+		const state = options.state ?? "ready";
+		const workspace: FakeWorkspace = {
+			id,
+			name: options.name ?? repoName,
+			description: options.description ?? "",
+			repo,
+			repos: options.repos ?? [repo],
+			repoDir: `/root/work/${repoName}`,
+			notes: options.notes ?? "",
+			agents: options.agents ?? "",
+			state,
+			error: null,
+			step: state === "provisioning" ? "clone" : null,
+			behind: options.behind ?? null,
+			rebuildNeeded: options.rebuildNeeded ?? false,
+			vcpus: options.vcpus ?? 4,
+			memMib: options.memMib ?? 8192,
+			diskMib: options.diskMib ?? 32768,
+			builtAt:
+				options.builtAt === undefined
+					? state === "provisioning" || state === "error"
+						? null
+						: 1_700_000_000
+					: options.builtAt,
+			commit: options.commit === undefined ? "abc1234" : options.commit,
+			syncError: options.syncError ?? null,
+		};
+		workspaces.set(id, workspace);
+		return workspace;
 	};
 
 	const writeAnswer = (res: ServerResponse, status: number, body: string) => {
@@ -670,6 +768,197 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		sendJson(res, 200, { ...result, duration_ms: Date.now() - started });
 	};
 
+	const findWorkspace = (ref: string): FakeWorkspace | undefined => {
+		const byId = workspaces.get(ref);
+		if (byId !== undefined) return byId;
+		for (const workspace of workspaces.values()) if (workspace.name === ref) return workspace;
+		return undefined;
+	};
+
+	const workspaceJson = (ws: FakeWorkspace) => {
+		const count = [...boxes.values()].filter((box) => box.workspace === ws.id).length;
+		return {
+			id: ws.id,
+			name: ws.name,
+			description: ws.description,
+			repo: ws.repo,
+			repo_url: `https://github.com/${ws.repo}.git`,
+			ref: null,
+			default_branch: "main",
+			repos: ws.repos.map((repo, at) => ({
+				repo,
+				repo_url: `https://github.com/${repo}.git`,
+				ref: null,
+				default_branch: "main",
+				dir: at === 0 ? ws.repoDir : `/root/work/${repo.split("/").pop() ?? repo}`,
+				primary: at === 0,
+				in_template: ws.builtAt !== null,
+				commit: at === 0 ? ws.commit : null,
+				behind: at === 0 ? ws.behind : null,
+			})),
+			repos_pending: false,
+			auto_refresh: "off",
+			next_auto_refresh: null,
+			rebuild_needed: ws.rebuildNeeded,
+			behind: ws.behind,
+			behind_checked_at: null,
+			prompt: "",
+			setup_set: false,
+			model: "deepseek/deepseek-v4.1-flash",
+			vcpus: ws.vcpus,
+			mem_mib: ws.memMib,
+			disk_mib: ws.diskMib,
+			agent_timeout_secs: 2700,
+			setup_timeout_secs: 1800,
+			github_token_set: false,
+			state: ws.state,
+			error: ws.error,
+			step: ws.step,
+			provision: [],
+			template:
+				ws.builtAt === null
+					? null
+					: {
+							box: `ws-${ws.name}-template`,
+							box_id: `vm-t-${ws.id}`,
+							runner: RUNNER,
+							built_at: ws.builtAt,
+							commit: ws.commit,
+						},
+			railway: { status: "none" },
+			ready: ws.builtAt !== null,
+			repo_dir: ws.repoDir,
+			notes_path: "/root/work/AGENTS.md",
+			sandboxes: count,
+			created_at: 1,
+			updated_at: 2,
+		};
+	};
+
+	const handleWorkspaceSandbox = async (
+		ws: FakeWorkspace,
+		req: IncomingMessage,
+		res: ServerResponse,
+	): Promise<void> => {
+		const raw = await readBody(req);
+		const keyHeader = req.headers["idempotency-key"];
+		const key = Array.isArray(keyHeader) ? keyHeader[0] : keyHeader;
+		const hash = createHash("sha256").update(raw).digest("hex");
+		let parsed: Record<string, unknown> = {};
+		if (raw.length > 0) {
+			try {
+				const value = JSON.parse(raw.toString("utf8")) as unknown;
+				if (typeof value === "object" && value !== null) parsed = value as Record<string, unknown>;
+			} catch {
+				apiError(res, 400, "invalid JSON body");
+				return;
+			}
+		}
+		if (parsed.provider !== undefined && parsed.provider !== null && parsed.provider !== "hatchway") {
+			apiError(res, 409, "workspace sandboxes are made at Hatchway only");
+			return;
+		}
+		if (faults.offline) {
+			apiError(
+				res,
+				503,
+				`runner "${RUNNER}" is offline`,
+				"runner_offline",
+				{ runner: RUNNER, offline_since: 1 },
+				{ "retry-after": "30" },
+			);
+			return;
+		}
+		const finish = async (): Promise<{ status: number; body: string } | { error: true }> => {
+			if (ws.state === "deleting") {
+				apiError(res, 409, "this workspace is being deleted");
+				return { error: true };
+			}
+			if (ws.builtAt === null) {
+				apiError(
+					res,
+					409,
+					`workspace "${ws.name}" has no finished template yet; wait for its build or refresh it`,
+					"workspace_not_ready",
+				);
+				return { error: true };
+			}
+			if (faults.createDelayMs > 0) await sleep(faults.createDelayMs);
+			counts.workspaceSandboxes += 1;
+			const name =
+				typeof parsed.name === "string" && parsed.name.trim() !== ""
+					? parsed.name.trim()
+					: `${ws.name}-${String(counts.workspaceSandboxes).padStart(4, "0")}`;
+			const box = createBox({
+				name,
+				vcpus: ws.vcpus,
+				mem_mib: ws.memMib,
+				workspace: ws.id,
+			});
+			const repoDir = join(box.home, ws.repoDir.replace(/^\/root\/?/, ""));
+			mkdirSync(repoDir, { recursive: true });
+			if (ws.notes !== "") writeFileSync(join(box.home, "work", "AGENTS.md"), ws.notes);
+			if (ws.agents !== "") writeFileSync(join(repoDir, "AGENTS.md"), ws.agents);
+			return {
+				status: 201,
+				body: JSON.stringify({
+					box: boxJson(box),
+					workspace: ws.name,
+					repo_dir: ws.repoDir,
+					synced: ws.syncError === null,
+					sync_error: ws.syncError,
+					commit: ws.commit,
+					repos: [],
+					session: null,
+					session_error: null,
+				}),
+			};
+		};
+		if (key === undefined || key === "") {
+			const answer = await finish();
+			if (!("error" in answer)) {
+				writeAnswer(res, answer.status, answer.body);
+			}
+			return;
+		}
+		const slot = `workspace:${ws.id}/${key}`;
+		let entry = idempotent.get(slot);
+		if (entry !== undefined && entry.hash !== hash) {
+			apiError(res, 422, "idempotency key reused with a different request", "idempotency_mismatch");
+			return;
+		}
+		if (entry === undefined) {
+			entry = { state: "pending", left: faults.createPending, hash };
+			idempotent.set(slot, entry);
+		}
+		if (entry.state === "done") {
+			writeAnswer(res, entry.status, entry.body);
+			return;
+		}
+		if (entry.state === "inflight") {
+			sendJson(res, 202, { pending: true }, { "retry-after": "2" });
+			return;
+		}
+		if (entry.left > 0) {
+			entry.left -= 1;
+			sendJson(res, 202, { pending: true }, { "retry-after": "2" });
+			return;
+		}
+		idempotent.set(slot, { state: "inflight", hash });
+		const answer = await finish();
+		if ("error" in answer) {
+			idempotent.delete(slot);
+			return;
+		}
+		idempotent.set(slot, { ...answer, state: "done", hash });
+		if (faults.createDrops > 0) {
+			faults.createDrops -= 1;
+			req.socket.destroy();
+			return;
+		}
+		writeAnswer(res, answer.status, answer.body);
+	};
+
 	const machineJson = (machine: FakeMachine) => ({
 		id: machine.id,
 		kind: machine.kind,
@@ -732,6 +1021,41 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				connected_at: null,
 			});
 			return;
+		}
+		if (req.method === "GET" && url.pathname === "/api/workspaces") {
+			if (faults.workspacesDisabled) {
+				apiError(res, 404, "workspaces are disabled on this hub", "workspaces_disabled");
+				return;
+			}
+			sendJson(res, 200, { workspaces: [...workspaces.values()].map(workspaceJson) });
+			return;
+		}
+		if (parts[0] === "api" && parts[1] === "workspaces" && parts.length >= 3) {
+			const ws = findWorkspace(parts[2] ?? "");
+			if (ws === undefined) {
+				apiError(res, 404, `no such workspace: ${parts[2] ?? ""}`);
+				return;
+			}
+			if (parts.length === 4 && parts[3] === "refresh" && req.method === "POST") {
+				if (faults.offline) {
+					apiError(res, 503, `runner "${RUNNER}" is offline`, "runner_offline");
+					return;
+				}
+				if (ws.state === "deleting" || ws.state === "provisioning" || ws.state === "refreshing") {
+					apiError(res, 409, "this workspace is already building; wait for it to finish");
+					return;
+				}
+				ws.state = "refreshing";
+				ws.error = null;
+				ws.step = "create";
+				counts.workspaceRefreshes += 1;
+				sendJson(res, 202, { workspace: workspaceJson(ws) });
+				return;
+			}
+			if (parts.length === 4 && parts[3] === "sandboxes" && req.method === "POST") {
+				await handleWorkspaceSandbox(ws, req, res);
+				return;
+			}
 		}
 		if (req.method === "GET" && url.pathname === "/api/machines") {
 			sendJson(res, 200, { machines: [...machines.values()].map(machineJson) });
@@ -1190,6 +1514,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		railway,
 		machines,
 		addMachine,
+		workspaces,
+		addWorkspace,
 		home: (box: string) => findBox(box)?.home,
 		tunnels: () => openTunnels.size,
 		close: async () => {
