@@ -5,8 +5,8 @@
 import {
 	and,
 	arr,
-	type Ctx,
 	bool,
+	type Ctx,
 	eq,
 	type FacetHost,
 	int,
@@ -174,8 +174,7 @@ export function serveForwardStore(host: FacetHost<PiRoamPrincipal>): void {
 				],
 			},
 			{
-				all: (_args: Record<never, never>) =>
-					query(Forwards).orderBy((row) => row.machine),
+				all: (_args: Record<never, never>) => query(Forwards).orderBy((row) => row.machine),
 				ofMachine: ({ machine }: { machine: string }) => query(Forwards).where((row) => eq(row.machine, machine)),
 				ofSession: ({ session }: { session: SessionId }) =>
 					query(Forwards).where((row) => eq(row.session, session)),
@@ -184,7 +183,14 @@ export function serveForwardStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 		);
 		const rowsOf = async (
-			read: { page: (args: never, limit: number, ctx: PiRoamPrincipalCtx, options: { after?: string }) => Promise<{ items: ForwardRow[]; next?: string }> },
+			read: {
+				page: (
+					args: never,
+					limit: number,
+					ctx: PiRoamPrincipalCtx,
+					options: { after?: string },
+				) => Promise<{ items: ForwardRow[]; next?: string }>;
+			},
 			args: never,
 			ctx: PiRoamPrincipalCtx,
 		): Promise<ForwardRow[]> => {
@@ -202,25 +208,26 @@ export function serveForwardStore(host: FacetHost<PiRoamPrincipal>): void {
 			all: (_args, ctx) => rowsOf(rows.all as never, {} as never, ctx),
 			ofMachine: ({ machine }, ctx) => rowsOf(rows.ofMachine as never, { machine } as never, ctx),
 			ofSession: ({ session }, ctx) => rowsOf(rows.ofSession as never, { session } as never, ctx),
-			get: ({ machine, forward }, ctx) => self.tx(async (tx) => {
-				const found = await tx.get(table, { machine, forward });
-				if (found === undefined) return null;
-				return {
-					machine: found.machine,
-					box: found.box,
-					forward: found.forward,
-					session: found.session,
-					port: found.port,
-					name: found.name,
-					public: found.public,
-					publicUrl: found.publicUrl ?? null,
-					exposure: found.exposure,
-					proxyPort: found.proxyPort,
-					opened: found.opened ?? null,
-					request: found.request,
-					archived: found.archived,
-				} satisfies ForwardRow;
-			}, ctx),
+			get: ({ machine, forward }, ctx) =>
+				self.tx(async (tx) => {
+					const found = await tx.get(table, { machine, forward });
+					if (found === undefined) return null;
+					return {
+						machine: found.machine,
+						box: found.box,
+						forward: found.forward,
+						session: found.session,
+						port: found.port,
+						name: found.name,
+						public: found.public,
+						publicUrl: found.publicUrl ?? null,
+						exposure: found.exposure,
+						proxyPort: found.proxyPort,
+						opened: found.opened ?? null,
+						request: found.request,
+						archived: found.archived,
+					} satisfies ForwardRow;
+				}, ctx),
 			put: (row, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(table, row);

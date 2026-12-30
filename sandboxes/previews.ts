@@ -8,9 +8,9 @@ import {
 	type AdmitSelf,
 	allow,
 	bool,
-	contribute,
 	type Context,
 	type Ctx,
+	contribute,
 	deny,
 	type FacetHost,
 	type FollowAttachment,
@@ -32,6 +32,7 @@ import {
 	uuidv7,
 	type Watchable,
 	type WorkspaceId,
+	type Writable,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { Machine, type MachineId } from "@earendil-works/pi-roam/v1/environments";
@@ -43,31 +44,33 @@ import {
 	type Opened as OpenedValue,
 } from "@earendil-works/pi-roam/v1/ports";
 import {
+	callerKey,
+	callerOfPrincipal,
+	givesTo,
+	Http,
+	type HttpContribution,
+	RequestOutcomeOf,
+	raiseAsServer,
+	SessionAccess,
+	serveRequestTypes,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
+import {
 	type ForwardCarrier,
 	ForwardCarriers,
 	type ForwardOpen,
 	type ForwardPublic,
 } from "@earendil-works/pi-roam/v1/server/ports";
-import {
-	callerKey,
-	callerOfPrincipal,
-	givesTo,
-	raiseAsServer,
-	RequestOutcomeOf,
-	SessionAccess,
-	serveRequestTypes,
-	Things,
-} from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { Sandbox, type SandboxId } from "./contract.ts";
 import { ArchiveWatch } from "./follow-sessions.ts";
-import { ForwardRow, ForwardStore, serveForwardStore } from "./forward-store.ts";
+import { type ForwardRow, ForwardStore, serveForwardStore } from "./forward-store.ts";
 import type { Exposure, Hub } from "./hub.ts";
 import { HubError } from "./hub-client.ts";
 import { messages } from "./messages.ts";
 import { GONE_MESSAGE, SandboxStore } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
-import { PreviewAsks, type PendingAsk } from "./preview-asks.ts";
+import { type PendingAsk, PreviewAsks } from "./preview-asks.ts";
 import { PreviewProxy, type ProxyCarry, TunnelPool } from "./proxy.ts";
 import { MakePublicRequest } from "./public-request.ts";
 
@@ -200,6 +203,7 @@ class Previews {
 	readonly #locks = new Map<string, Promise<unknown>>();
 	#watch: ArchiveWatch | undefined;
 	#liveCtx: Ctx<PiRoamPrincipal> | undefined;
+	#csp: Writable<HttpContribution> | undefined;
 	// `TunnelPool` is imported lazily through the proxy module's class to keep the constructor tidy.
 	constructor(deps: {
 		hub: Hub;
@@ -240,6 +244,20 @@ class Previews {
 		return withAbortSignal(signal, live) as Ctx<PiRoamPrincipal>;
 	}
 
+	/** Lets the Pi's page frame only this plugin's running preview proxies. */
+	setCsp(csp: Writable<HttpContribution>): void {
+		this.#csp = csp;
+		this.#updateCsp();
+	}
+
+	#updateCsp(): void {
+		if (this.#csp === undefined) return;
+		const sources = [...this.#proxies.values()]
+			.filter((proxy) => proxy.port > 0)
+			.map((proxy) => `http://127.0.0.1:${proxy.port}`);
+		this.#csp.set({ csp: { "frame-src": sources } });
+	}
+
 	wentLive(ctx: Ctx<PiRoamPrincipal>): void {
 		this.#liveCtx = ctx;
 		this.#live.resolve(ctx);
@@ -248,6 +266,7 @@ class Previews {
 			() => {
 				for (const proxy of this.#proxies.values()) void proxy.stop().catch(() => {});
 				this.#proxies.clear();
+				this.#updateCsp();
 				this.#pool.closeAll();
 				this.#watch?.stop();
 			},
@@ -318,7 +337,9 @@ class Previews {
 	#hubError(error: unknown): Error {
 		if (error instanceof HubError) {
 			const message =
-				error.kind === "signed-out" ? messages.message("signedOut") : messages.message("previewRefused", error.message);
+				error.kind === "signed-out"
+					? messages.message("signedOut")
+					: messages.message("previewRefused", error.message);
 			return invalid("args", `hatchway-sandboxes: ${error.message}`, { message });
 		}
 		const text = error instanceof Error ? error.message : String(error);
@@ -338,8 +359,7 @@ class Previews {
 		}
 		const carry: ProxyCarry = {
 			port: row.port,
-			open: (events, signal) =>
-				this.#hub.tunnel(row.box, row.port, events, withAbortSignal(signal, ctx)),
+			open: (events, signal) => this.#hub.tunnel(row.box, row.port, events, withAbortSignal(signal, ctx)),
 			why: async () => {
 				try {
 					const found = await this.#hub.get(row.box, ctx);
@@ -356,6 +376,7 @@ class Previews {
 		const proxy = new PreviewProxy(carry, this.#pool, key);
 		const port = await proxy.start();
 		this.#proxies.set(key, proxy);
+		this.#updateCsp();
 		if (row.proxyPort === port) return row;
 		const updated = { ...row, proxyPort: port };
 		await this.#store.put(updated, ctx);
@@ -453,10 +474,7 @@ class Previews {
 		for (let attempt = 0; ; attempt += 1) {
 			const name = attempt === 0 ? base : withSuffix(base, randomBytes(2).toString("hex"));
 			try {
-				return await this.#hub.createExposure(
-					{ box, port, name, visibility: "public", key: uuidv7() },
-					ctx,
-				);
+				return await this.#hub.createExposure({ box, port, name, visibility: "public", key: uuidv7() }, ctx);
 			} catch (error) {
 				const taken =
 					error instanceof HubError &&
@@ -701,18 +719,13 @@ class Previews {
 			const proxy = this.#proxies.get(key);
 			if (proxy !== undefined) {
 				this.#proxies.delete(key);
+				this.#updateCsp();
 				await proxy.stop();
 			} else {
 				this.#pool.closeKey(key);
 			}
-			if (row.exposure !== "") {
-				try {
-					await this.#takeDown(row.exposure, ctx);
-				} catch (error) {
-					// The private proxy is gone; the hub refused to take the public link down.
-					throw error;
-				}
-			}
+			// The private proxy is gone; a hub that refuses to take the public link down says so.
+			if (row.exposure !== "") await this.#takeDown(row.exposure, ctx);
 			await this.#store.remove({ machine, forward }, ctx);
 			await this.#publish(machine, ctx);
 		});
@@ -729,6 +742,7 @@ class Previews {
 			const proxy = this.#proxies.get(key);
 			if (proxy !== undefined) {
 				this.#proxies.delete(key);
+				this.#updateCsp();
 				await proxy.stop().catch(() => {});
 			} else {
 				this.#pool.closeKey(key);
@@ -812,6 +826,7 @@ class Previews {
 			const proxy = this.#proxies.get(key);
 			if (proxy !== undefined) {
 				this.#proxies.delete(key);
+				this.#updateCsp();
 				await proxy.stop().catch(() => {});
 			} else {
 				this.#pool.closeKey(key);
@@ -879,6 +894,9 @@ export function servePreviews(host: FacetHost<PiRoamPrincipal>, deps: { readonly
 		const sandboxes = self.get(SandboxStore, {});
 		const things = self.get(Things, {});
 		const service = new Previews({ hub: deps.hub, store, sandboxes, things, pool });
+		const csp = self.writable<HttpContribution>({ csp: { "frame-src": [] } });
+		self.contribute(Http, csp);
+		service.setCsp(csp);
 		carried.set(service);
 		self.onLive(async (ctx) => {
 			service.wentLive(ctx);
@@ -886,11 +904,32 @@ export function servePreviews(host: FacetHost<PiRoamPrincipal>, deps: { readonly
 		});
 		const impl = {
 			read: async ({ machine }: { machine: string }, ctx: Ctx<PiRoamPrincipal>) => service.read(machine, ctx),
-			open: async ({ machine, port, name, public: isPublic, opened }: { machine: string; port: number; name?: string; public?: boolean; opened: Opened }, ctx: Ctx<PiRoamPrincipal>) =>
-				service.open(machine, { port, ...(name === undefined ? {} : { name }), ...(isPublic === undefined ? {} : { public: isPublic }), opened }, ctx),
-			setPublic: async ({ machine, forward, public: isPublic }: { machine: string; forward: ForwardId; public: boolean }, ctx: Ctx<PiRoamPrincipal>) =>
-				service.setPublic(machine, { forward, public: isPublic }, ctx),
-			close: async ({ machine, forward }: { machine: string; forward: string }, ctx: Ctx<PiRoamPrincipal>) => service.close(machine, forward, ctx),
+			open: async (
+				{
+					machine,
+					port,
+					name,
+					public: isPublic,
+					opened,
+				}: { machine: string; port: number; name?: string; public?: boolean; opened: Opened },
+				ctx: Ctx<PiRoamPrincipal>,
+			) =>
+				service.open(
+					machine,
+					{
+						port,
+						...(name === undefined ? {} : { name }),
+						...(isPublic === undefined ? {} : { public: isPublic }),
+						opened,
+					},
+					ctx,
+				),
+			setPublic: async (
+				{ machine, forward, public: isPublic }: { machine: string; forward: ForwardId; public: boolean },
+				ctx: Ctx<PiRoamPrincipal>,
+			) => service.setPublic(machine, { forward, public: isPublic }, ctx),
+			close: async ({ machine, forward }: { machine: string; forward: string }, ctx: Ctx<PiRoamPrincipal>) =>
+				service.close(machine, forward, ctx),
 		};
 		return impl;
 	});
@@ -901,9 +940,7 @@ export function servePreviews(host: FacetHost<PiRoamPrincipal>, deps: { readonly
 		const carrier: ForwardCarrier = {
 			kind: Sandbox.name,
 			follow: (machine, observer, context) =>
-				carried
-					.get()
-					.follow(machine, observer, context) as Promise<FollowAttachment<MachineForwards>>,
+				carried.get().follow(machine, observer, context) as Promise<FollowAttachment<MachineForwards>>,
 			read: (machine, context) => carried.get().read(machine, context),
 			open: (machine, request: ForwardOpen, context) => carried.get().open(machine, request, context),
 			setPublic: (machine, request: ForwardPublic, context) => carried.get().setPublic(machine, request, context),
@@ -919,10 +956,12 @@ export function servePreviews(host: FacetHost<PiRoamPrincipal>, deps: { readonly
 			const store = self.get(ForwardStore, {});
 			const rows = self.liveQuery(store.rows.ofMachine, { machine }, { first: 100 });
 			const asks = self.derive([rows], ([{ rows: list }]): PendingAsk[] =>
-				list.filter((row) => row.request !== "" && !row.archived).map((row) => ({
-					forward: row.forward,
-					request: row.request,
-				})),
+				list
+					.filter((row) => row.request !== "" && !row.archived)
+					.map((row) => ({
+						forward: row.forward,
+						request: row.request,
+					})),
 			);
 			return { asks };
 		},

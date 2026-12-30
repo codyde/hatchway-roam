@@ -6,15 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import type { BoxFacts } from "./contract.ts";
-import type {
-	Box,
-	ExecAnswer,
-	Exposure,
-	ExposureVisibility,
-	Hub,
-	HubMachine,
-	Tunnel,
-} from "./hub.ts";
+import type { Box, ExecAnswer, Exposure, ExposureVisibility, Hub, HubMachine, Tunnel } from "./hub.ts";
 
 export type HubErrorKind = "signed-out" | "not-found" | "offline" | "limit" | "refused" | "unreachable";
 

@@ -93,15 +93,12 @@ it("refuses the ports the hub won't expose publicly with its words, and keeps th
 			context,
 		);
 		assert.equal(privateOne.url, null);
-		await assert.rejects(
-			hub.patchExposure(privateOne.id, { visibility: "public" }, context),
-			(error: unknown) => {
-				assert.ok(error instanceof HubError);
-				assert.equal(error.kind, "refused");
-				assert.match(error.message, /port 22 \(SSH\) can't be exposed public/);
-				return true;
-			},
-		);
+		await assert.rejects(hub.patchExposure(privateOne.id, { visibility: "public" }, context), (error: unknown) => {
+			assert.ok(error instanceof HubError);
+			assert.equal(error.kind, "refused");
+			assert.match(error.message, /port 22 \(SSH\) can't be exposed public/);
+			return true;
+		});
 		const back = await hub.patchExposure(privateOne.id, { visibility: "public", port: 3000 }, context);
 		assert.equal(back.url, "https://ssh-private.hatchway.run/");
 	});

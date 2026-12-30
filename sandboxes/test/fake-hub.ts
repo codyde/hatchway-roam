@@ -778,7 +778,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			return;
 		}
 		if (parts[0] === "api" && parts[1] === "exposures") {
-			await handleExposures(req, res, url, parts);
+			await handleExposures(req, res, parts);
 			return;
 		}
 		if (parts[0] !== "api" || parts[1] !== "boxes") {
@@ -919,24 +919,23 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			[...l].every((c) => (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-") &&
 			!l.startsWith("-") &&
 			!l.endsWith("-");
-		if (!ok)
-			return `preview name '${raw}' must be 1-63 letters, digits and '-', not starting or ending with '-'`;
+		if (!ok) return `preview name '${raw}' must be 1-63 letters, digits and '-', not starting or ending with '-'`;
 		if (RESERVED_LABELS.includes(l)) return `preview name '${l}' is reserved; pick another name`;
 		return undefined;
 	};
 	const defaultLabel = (boxName: string): string => {
-		const base = boxName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+		const base = boxName
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/^-+|-+$/g, "");
 		const head = (base === "" ? "preview" : base).slice(0, 63 - "-cody".length).replace(/-+$/g, "");
 		return `${head}-cody`;
 	};
-	const handleExposures = async (
-		req: IncomingMessage,
-		res: ServerResponse,
-		url: URL,
-		parts: string[],
-	): Promise<void> => {
+	const handleExposures = async (req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<void> => {
 		if (parts.length === 2 && req.method === "GET") {
-			const rows = [...exposures.values()].sort((a, b) => (a.hostname < b.hostname ? -1 : a.hostname > b.hostname ? 1 : 0));
+			const rows = [...exposures.values()].sort((a, b) =>
+				a.hostname < b.hostname ? -1 : a.hostname > b.hostname ? 1 : 0,
+			);
 			sendJson(res, 200, rows.map(exposureJson));
 			return;
 		}
@@ -982,7 +981,13 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				return;
 			}
 			if (faults.offline) {
-				finish(503, JSON.stringify({ error: `box "${box.id}" is on runner "${RUNNER}", which is offline`, code: "runner_offline" }));
+				finish(
+					503,
+					JSON.stringify({
+						error: `box "${box.id}" is on runner "${RUNNER}", which is offline`,
+						code: "runner_offline",
+					}),
+				);
 				return;
 			}
 			const refusedPort = checkPortVisibility(port, visibility);
@@ -990,7 +995,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				finish(400, JSON.stringify({ error: refusedPort }));
 				return;
 			}
-			const wanted = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : defaultLabel(box.name);
+			const wanted =
+				typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : defaultLabel(box.name);
 			const labelProblem = checkLabel(wanted);
 			if (labelProblem !== undefined) {
 				finish(400, JSON.stringify({ error: labelProblem }));
@@ -1010,10 +1016,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				);
 				return;
 			}
-			if (box.state === "suspended") {
-				box.state = "running";
-				counts.resumes += 1;
-			}
+			// A tunnel to a napping box wakes it (as the hub's dial does), without a resume call counted.
+			if (box.state === "suspended") box.state = "running";
 			nextExposure += 1;
 			const made: FakeExposure = {
 				id: `ex-${nextExposure}`,
@@ -1071,7 +1075,13 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				return;
 			}
 			const visibility =
-				body.visibility === undefined ? found.visibility : body.visibility === "public" ? "public" : body.visibility === "private" ? "private" : undefined;
+				body.visibility === undefined
+					? found.visibility
+					: body.visibility === "public"
+						? "public"
+						: body.visibility === "private"
+							? "private"
+							: undefined;
 			if (visibility === undefined) {
 				apiError(res, 400, 'visibility must be "public", "private" or "authenticated"');
 				return;
@@ -1337,10 +1347,8 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 				client.on("error", () => hanging.delete(client));
 				return;
 			}
-			if (box.state === "suspended") {
-				box.state = "running";
-				counts.resumes += 1;
-			}
+			// A tunnel to a napping box wakes it (as the hub's dial does), without a resume call counted.
+			if (box.state === "suspended") box.state = "running";
 			if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535) {
 				rejectUpgrade(client, 400, "bad port");
 				return;

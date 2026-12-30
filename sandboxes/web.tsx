@@ -3,10 +3,13 @@
 // their place, no views.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { thingPage } from "@earendil-works/pi-roam/v1/web";
-import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { LanIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox } from "./contract.ts";
+import { PreviewPane } from "./contract.web.ts";
 import { SandboxFramePart } from "./frame.tsx";
+import { PreviewOpener, PreviewPaneView } from "./preview-pane.tsx";
+import { MakePublicRequest } from "./public-request.ts";
 import "./frame.css";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
 import { CONNECTED_MACHINE_READ, ConnectedMachineSettings } from "./machine-settings.tsx";
@@ -52,5 +55,15 @@ export default defineFacet((_host, self) => {
 	});
 	composerPart(self, { slot: "controls", part: sandboxesPlugin.id("where-menu"), component: WhereMenuPart });
 	composerPart(self, { slot: "below", part: sandboxesPlugin.id("sandbox-frame"), component: SandboxFramePart });
+	self.contribute(SessionParts, [
+		sidePart({
+			token: PreviewPane,
+			title: messages.message("previewTitle"),
+			icon: LanIcon,
+			component: PreviewPaneView,
+		}),
+		{ slot: "header", part: sandboxesPlugin.id("preview-opener"), component: PreviewOpener },
+	]);
+	requestForm(self, MakePublicRequest);
 	self.contribute(Translations, messages.translations);
 });

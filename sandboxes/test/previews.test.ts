@@ -6,20 +6,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http, { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { type AddressInfo, connect } from "node:net";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
-import { Request } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, Request, type SessionId } from "@earendil-works/pi-roam/v1";
+import { ForwardCarriers } from "@earendil-works/pi-roam/v1/server/ports";
 import { Sandbox } from "../contract.ts";
 import { ForwardStore } from "../forward-store.ts";
-import { ForwardCarriers } from "@earendil-works/pi-roam/v1/server/ports";
-import { MakePublicRequest } from "../public-request.ts";
 import { SandboxService } from "../own.ts";
+import { MakePublicRequest } from "../public-request.ts";
 import {
 	archiveSession,
 	eventually,
-	removeSession,
 	type Running,
+	removeSession,
 	sandboxRow,
 	sessionOnNewSandbox,
 	startServer,
@@ -102,9 +101,7 @@ async function openForward(
 	port: number,
 	options: { session: SessionId; name?: string; public?: boolean },
 ) {
-	const forward = await (
-		await carrier()
-	).open(
+	const forward = await (await carrier()).open(
 		thing as never,
 		{
 			port,
@@ -148,7 +145,11 @@ function ask(
 			const chunks: Buffer[] = [];
 			res.on("data", (chunk: Buffer) => chunks.push(chunk));
 			res.on("end", () =>
-				resolve({ status: res.statusCode ?? 0, headers: res.headers as Record<string, string>, body: Buffer.concat(chunks) }),
+				resolve({
+					status: res.statusCode ?? 0,
+					headers: res.headers as Record<string, string>,
+					body: Buffer.concat(chunks),
+				}),
 			);
 			res.on("error", reject);
 		});
@@ -177,15 +178,16 @@ function wsUpgrade(req: IncomingMessage, socket: import("node:stream").Duplex, _
 		socket.destroy();
 		return;
 	}
-	const accept = createHash("sha1")
-		.update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
-		.digest("base64");
+	const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
 	socket.write(
 		`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
 	);
 	let buf = Buffer.alloc(0);
 	const frame = (opcode: number, payload: Buffer): Buffer => {
-		const head = payload.length < 126 ? Buffer.from([0x80 | opcode, payload.length]) : Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 0xff]);
+		const head =
+			payload.length < 126
+				? Buffer.from([0x80 | opcode, payload.length])
+				: Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 0xff]);
 		return Buffer.concat([head, payload]);
 	};
 	socket.on("data", (chunk: Buffer) => {
@@ -339,11 +341,10 @@ it("says plainly when nothing is listening, tries again, and wakes a napping san
 		const engine = running.fake.boxes.get(box);
 		assert.ok(engine !== undefined);
 		engine.state = "suspended";
-		const resumes = running.fake.counts.resumes;
 		const woke = await ask(portOf(again.url), "/");
 		assert.equal(woke.status, 200);
-		assert.equal(engine.state, "running");
-		assert.ok(running.fake.counts.resumes > resumes, "the hub woke the sandbox");
+		assert.equal(woke.body.toString("utf8"), "up now");
+		assert.equal(engine.state, "running", "the tunnel woke the napping sandbox");
 	} finally {
 		await app?.close();
 	}
@@ -363,9 +364,7 @@ it("carries 100 parallel requests within the hub's 16 tunnels, reusing connectio
 		const watch = setInterval(() => {
 			most = Math.max(most, running.fake.tunnels());
 		}, 5);
-		const answers = await Promise.all(
-			Array.from({ length: 100 }, (_each, at) => ask(proxyPort, `/one/${at}`)),
-		);
+		const answers = await Promise.all(Array.from({ length: 100 }, (_each, at) => ask(proxyPort, `/one/${at}`)));
 		clearInterval(watch);
 		for (const [at, answer] of answers.entries()) {
 			assert.equal(answer.status, 200);
@@ -433,7 +432,10 @@ it("a vanished client and a slow client don't block other requests", async () =>
 			slow.res.on("end", () => resolve());
 			slow.res.on("error", reject);
 		});
-		assert.equal(Buffer.concat(chunks).toString("utf8"), "part-1;part-2;part-3;part-4;part-5;part-6;part-7;part-8;done");
+		assert.equal(
+			Buffer.concat(chunks).toString("utf8"),
+			"part-1;part-2;part-3;part-4;part-5;part-6;part-7;part-8;done",
+		);
 		const after = await ask(proxyPort, "/fast");
 		assert.equal(after.status, 200);
 	} finally {
@@ -482,9 +484,11 @@ it("make public derives a name from the session, handles a taken name, and make 
 	const app = await startApp((_req, res) => res.end("ok"));
 	try {
 		const one = await openForward(first.thing, app.port, { session: first.session });
-		const madePublic = await (
-			await carrier()
-		).setPublic(first.thing as never, { forward: `p${app.port}` as never, public: true }, context);
+		const madePublic = await (await carrier()).setPublic(
+			first.thing as never,
+			{ forward: `p${app.port}` as never, public: true },
+			context,
+		);
 		assert.equal(madePublic.public, true);
 		assert.match(madePublic.publicUrl ?? "", /^https:\/\/sandbox-session-\d+\.[a-z]+\.run\/$/);
 		assert.equal(running.fake.exposures.size, 1);
@@ -496,9 +500,11 @@ it("make public derives a name from the session, handles a taken name, and make 
 
 		// A second session with the same name asks for the same label: the hub refuses, the carrier adds characters.
 		const two = await openForward(second.thing, app.port, { session: second.session });
-		const alsoPublic = await (
-			await carrier()
-		).setPublic(second.thing as never, { forward: `p${app.port}` as never, public: true }, context);
+		const alsoPublic = await (await carrier()).setPublic(
+			second.thing as never,
+			{ forward: `p${app.port}` as never, public: true },
+			context,
+		);
 		assert.equal(alsoPublic.public, true);
 		const secondExposure = [...running.fake.exposures.values()].find((each) => each.id !== exposure.id);
 		assert.ok(secondExposure !== undefined);
@@ -506,9 +512,11 @@ it("make public derives a name from the session, handles a taken name, and make 
 		assert.match(secondExposure.name, new RegExp(`^${exposure.name}-[0-9a-f]{4}$`));
 		assert.equal(two.public, false);
 
-		const hidden = await (
-			await carrier()
-		).setPublic(first.thing as never, { forward: `p${app.port}` as never, public: false }, context);
+		const hidden = await (await carrier()).setPublic(
+			first.thing as never,
+			{ forward: `p${app.port}` as never, public: false },
+			context,
+		);
 		assert.equal(hidden.public, false);
 		assert.equal(hidden.publicUrl, null);
 		assert.equal(running.fake.exposures.has(exposure.id), false);
@@ -534,7 +542,10 @@ it("an agent's public ask opens privately, raises a request, and a person's yes 
 		try {
 			const view = await request.read!({}, context);
 			assert.equal(view.type, MakePublicRequest.name);
-			assert.match(view.description, new RegExp(`Make port ${app.port} public\\? Anyone with the link can open it\\.`));
+			assert.match(
+				view.description,
+				new RegExp(`Make port ${app.port} public\\? Anyone with the link can open it\\.`),
+			);
 			await request.answer!({ answer: {} }, context);
 		} finally {
 			request.release();
@@ -569,9 +580,7 @@ it("an agent's public ask opens privately, raises a request, and a person's yes 
 		assert.equal(answer.body.toString("utf8"), "app is up");
 
 		// Public again, then the session is removed for good: the link goes too.
-		await (
-			await carrier()
-		).setPublic(thing as never, { forward: `p${app.port}` as never, public: true }, context);
+		await (await carrier()).setPublic(thing as never, { forward: `p${app.port}` as never, public: true }, context);
 		assert.equal(running.fake.exposures.size, 1);
 		await removeSession(running.server, session);
 		await eventually(() => running.fake.exposures.size === 0);
@@ -584,13 +593,10 @@ it("an agent's public ask opens privately, raises a request, and a person's yes 
 
 it("refuses the ports the hub never exposes publicly with its words", async () => {
 	const { session, thing } = await sessionWithSandbox();
-	await assert.rejects(
-		openForward(thing, 22, { session, public: true }),
-		(error: Error) => {
-			assert.match(error.message, /port 22 \(SSH\) can't be exposed public/);
-			return true;
-		},
-	);
+	await assert.rejects(openForward(thing, 22, { session, public: true }), (error: Error) => {
+		assert.match(error.message, /port 22 \(SSH\) can't be exposed public/);
+		return true;
+	});
 	// A private forward of 22 is fine; making it public is refused with the same words.
 	const forward = await openForward(thing, 22, { session });
 	assert.equal(forward.public, false);

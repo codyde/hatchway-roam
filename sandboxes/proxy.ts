@@ -734,10 +734,8 @@ export class PreviewProxy {
 			lines.push(`upgrade: ${req.headers.upgrade ?? "websocket"}`);
 			answered.stream.write(Buffer.from(`${lines.join("\r\n")}\r\n\r\n`, "latin1"));
 			if (head.length > 0) answered.stream.write(head);
-			const answer = await withTimeout(
-				readResponseHead(answered.stream, abort.signal),
-				HEAD_TIMEOUT_MS,
-				() => abort.abort(new Error("the app didn't answer in time")),
+			const answer = await withTimeout(readResponseHead(answered.stream, abort.signal), HEAD_TIMEOUT_MS, () =>
+				abort.abort(new Error("the app didn't answer in time")),
 			);
 			if (answer === null) {
 				this.#pool.release(answered, false);
@@ -746,9 +744,7 @@ export class PreviewProxy {
 				return;
 			}
 			const headers =
-				answer.status === 101
-					? answer.headers
-					: answer.headers.filter(([name]) => !DROPPED_RESPONSE.has(name));
+				answer.status === 101 ? answer.headers : answer.headers.filter(([name]) => !DROPPED_RESPONSE.has(name));
 			socket.write(
 				`HTTP/1.1 ${answer.status}${answer.statusText === "" ? "" : ` ${answer.statusText}`}\r\n${headers
 					.map(([name, value]) => `${name}: ${value}`)
