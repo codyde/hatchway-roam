@@ -3,5 +3,5 @@
 	"name": "hatchway-sandboxes",
 	"version": "0.1.0",
 	"title": "Hatchway Sandboxes",
-	"description": "Sessions that work in a Hatchway sandbox of their own: choose New sandbox where a session works, and its tools, files and terminals run there. The sandbox naps when the session goes quiet and wakes when you return."
+	"description": "Sessions that work in a Hatchway sandbox of their own: start one from the sidebar, empty, on a workspace or with a project's code, and its tools, files and terminals run there. The sandbox naps when the session goes quiet and wakes when you return."
 }

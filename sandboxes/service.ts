@@ -18,10 +18,13 @@ import {
 	until,
 	untilAborted,
 	uuidv7,
+	Workspace,
+	type WorkspaceId,
 	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
 	callerKey,
@@ -40,17 +43,22 @@ import {
 	reachMachine,
 	reconnectMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
+import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { type Code, CodeStore } from "./code-store.ts";
 import {
 	type BoxFacts,
 	type ConnectedMachineId,
+	NewRailwaySandbox,
 	NewSandbox,
+	type ProjectCode,
 	type Provider,
 	Sandbox,
 	type SandboxId,
 	type WorkspaceThingId,
 } from "./contract.ts";
 import { ArchiveWatch } from "./follow-sessions.ts";
+import type { GitHub } from "./github.ts";
 import type { Box, Hub } from "./hub.ts";
 import {
 	type EnsureAnswer,
@@ -65,6 +73,7 @@ import {
 	SandboxStore,
 } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
+import { type FolderCode, folderCode } from "./project-code.ts";
 import { Relay, type Ticketed } from "./relay.ts";
 import { WorkspaceStore } from "./workspace-store.ts";
 
@@ -93,6 +102,8 @@ export type ServiceDeps = {
 	readonly hub: Hub;
 	readonly door: Door;
 	readonly postBox: PostBox;
+	readonly github: GitHub;
+	readonly codes: Reference<typeof CodeStore>;
 	readonly store: Reference<typeof SandboxStore>;
 	readonly machines: Reference<typeof MachineStore>;
 	readonly workspaces: Reference<typeof WorkspaceStore>;
@@ -100,9 +111,21 @@ export type ServiceDeps = {
 	readonly keep: RegistryValue<MachineKeep>;
 };
 
-/** What the plugin's own seed was named before: renamed once to `NEW_SANDBOX_NAME` while it still has it. */
-const OLD_NEW_SANDBOX_NAME = "New sandbox";
-const NEW_SANDBOX_NAME = "Hatchway sandbox";
+/** The two machines' names, and those earlier versions gave them: one still so named is renamed, a person's name stays. */
+const NAMES = [
+	{ kind: NewSandbox.name, name: "Hatchway", before: ["New sandbox", "Hatchway sandbox"] },
+	{ kind: NewRailwaySandbox.name, name: "Hatchway on Railway", before: ["Railway sandbox"] },
+] as const;
+
+/** Puts the repository in bundle `$B` in folder `$D`, on `$BRANCH` of `$URL`; says its commit. */
+const UNBUNDLE = `trap 'rm -f "$B"' EXIT
+if [ "$(git -C "$D" config remote.origin.url 2>/dev/null)" != "$URL" ]; then
+  [ ! -e "$D" ] || [ -z "$(ls -A "$D")" ] || { echo "$D is there and is something else" >&2; exit 1; }
+  git init -q -b "$BRANCH" "$D" && git -C "$D" remote add origin "$URL" || exit 1
+fi
+git -C "$D" fetch -q "$B" "+HEAD:refs/remotes/origin/$BRANCH" || exit 1
+git -C "$D" checkout -q -B "$BRANCH" "refs/remotes/origin/$BRANCH" || exit 1
+git -C "$D" rev-parse HEAD`;
 
 /** A ticket's holder: what the relay keeps for it, which channel it opens, an agent's Work, and its session once one holds it. */
 type Ticket = Ticketed & {
@@ -128,7 +151,7 @@ function goneError(): Error {
 /** Serves `SandboxService` on `host`, with the relay held for its life. */
 export function serveService(
 	host: FacetHost<PiRoamPrincipal>,
-	deps: { readonly hub: Hub; readonly door: Door; readonly postBox: PostBox },
+	deps: Pick<ServiceDeps, "hub" | "door" | "postBox" | "github">,
 ): void {
 	host.serve(SandboxService, (_params, self) => {
 		const runtime = self.registry(ServerRuntime);
@@ -136,6 +159,8 @@ export function serveService(
 			hub: deps.hub,
 			door: deps.door,
 			postBox: deps.postBox,
+			github: deps.github,
+			codes: self.get(CodeStore, {}),
 			store: self.get(SandboxStore, {}),
 			machines: self.get(MachineStore, {}),
 			workspaces: self.get(WorkspaceStore, {}),
@@ -156,6 +181,8 @@ export function serveService(
 		});
 		return {
 			ensure: ({ session, provider, from }, ctx) => service.ensure(session, provider, from, ctx),
+			look: async ({ workspace }, ctx) => (await service.look(workspace, ctx)).code,
+			plan: ({ session, ...plan }, ctx) => service.plan(session, plan, ctx),
 			target: ({ machine, holder }, ctx) => service.target(machine, holder, ctx),
 			reach: ({ thing }, ctx) => service.reach(thing, ctx),
 			refresh: ({ thing }, ctx) => service.refresh(thing, ctx),
@@ -189,10 +216,10 @@ class SandboxHub {
 		this.#relay = relay;
 	}
 
-	/** The service is live: resolve its context, rename the old seed and start watching the sessions the store knows. */
+	/** The service is live: resolve its context, rename the old seeds and start watching the sessions the store knows. */
 	wentLive(ctx: Ctx<PiRoamPrincipal>): void {
 		this.#live.resolve(ctx);
-		void this.#renameSeed(ctx);
+		void this.#renameSeeds(ctx);
 		ctx.abortSignal?.addEventListener(
 			"abort",
 			() => {
@@ -212,22 +239,20 @@ class SandboxHub {
 		});
 	}
 
-	/** Renames the seeded New sandbox thing once, only while it still has its old name. */
-	async #renameSeed(ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	/** Gives the two machines their names where they still have an earlier version's (`NAMES`). */
+	async #renameSeeds(ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+		const things = await ctx.get(Things, {});
 		try {
-			const one = await ctx.get(OneThing, { kind: NewSandbox.name });
-			const id = await until(one.thing, (value) => value !== "", ctx);
-			const things = await ctx.get(Things, {});
-			try {
-				if ((await things.nameOf({ thing: id }, ctx)) === OLD_NEW_SANDBOX_NAME) {
-					await things.rename({ thing: id, name: NEW_SANDBOX_NAME }, ctx);
-				}
-			} finally {
-				things.release();
+			for (const { kind, name, before } of NAMES) {
+				const one = await ctx.get(OneThing, { kind });
+				const thing = await until(one.thing, (value) => value !== "", ctx);
+				const now = await things.nameOf({ thing }, ctx);
+				if ((before as readonly (string | null)[]).includes(now)) await things.rename({ thing, name }, ctx);
 			}
 		} catch (error) {
-			if (ctx.abortSignal?.aborted !== true)
-				reportError("hatchway-sandboxes: renaming the seeded New sandbox thing", error, ctx);
+			if (ctx.abortSignal?.aborted !== true) reportError("hatchway-sandboxes: naming the machines", error, ctx);
+		} finally {
+			things.release();
 		}
 	}
 
@@ -295,6 +320,7 @@ class SandboxHub {
 			{ session, key: uuidv7(), name: `pi-${randomBytes(3).toString("hex")}`, provider, workspace },
 			ctx,
 		);
+		if (start.box === "" && start.workspace === "") await this.#fromPlace(session, ctx);
 		let box: Box;
 		let repoDir = start.repoDir;
 		let syncError = start.syncError;
@@ -355,13 +381,16 @@ class SandboxHub {
 			const folder =
 				start.workspace !== ""
 					? await this.#repoFolder(things, session, thing, repoDir, ctx)
-					: await this.#workFolder(things, session, thing, ctx);
+					: await this.#startFolder(things, session, thing, ctx);
 			if (!start.moved) {
 				await this.#moveMain(session, thing, folder, ctx);
 				await this.#deps.store.setMoved({ session }, ctx);
 			}
 			// A fast-forward that failed is a note for the agents, never an error of the start.
-			if (start.workspace !== "" && syncError !== "") await this.#noteSync(session, syncError, ctx);
+			if (start.workspace !== "" && syncError !== "") {
+				const text = `This sandbox is a copy of the workspace, but the newest changes of its repository couldn't be pulled in: ${syncError}`;
+				await this.#note(session, "Workspace sync", "workspace-sync", text, ctx);
+			}
 			this.#watch?.watch(session);
 			return { sandbox: thing, folder };
 		} finally {
@@ -396,8 +425,8 @@ class SandboxHub {
 		return placed.value;
 	}
 
-	/** Leaves the agents a note about a fast-forward that failed: never an error, and the same one on a retry. */
-	async #noteSync(session: SessionId, why: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	/** Leaves the session's agents note `text`: never an error, and the same one on a retry (its `key`). */
+	async #note(session: SessionId, name: string, key: string, text: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 		try {
 			const things = await ctx.get(Things, {});
 			try {
@@ -406,12 +435,10 @@ class SandboxHub {
 					InstructionsKind,
 					{
 						workspace: session,
-						name: "Workspace sync",
-						input: {
-							text: `This sandbox is a copy of the workspace, but the newest changes of its repository couldn't be pulled in: ${why}`,
-						},
+						name,
+						input: { text },
 						by: { kind: "plugin", plugin: sandboxesPlugin.name },
-						key: `${sandboxesPlugin.name}:${session}:workspace-sync`,
+						key: `${sandboxesPlugin.name}:${session}:${key}`,
 					},
 					ctx,
 				);
@@ -420,7 +447,153 @@ class SandboxHub {
 			}
 		} catch (error) {
 			if (ctx.abortSignal?.aborted === true) throw error;
-			reportError("hatchway-sandboxes: leaving the workspace sync note", error, ctx);
+			reportError(`hatchway-sandboxes: leaving the note ${key}`, error, ctx);
+		}
+	}
+
+	// The code a sandbox starts with
+
+	/** Has session `session` start with that code: brought in when its sandbox is made. */
+	async plan(
+		session: SessionId,
+		code: Pick<Code, "repo" | "branch" | "path">,
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<null> {
+		return this.#deps.codes.set({ session, ...code, folder: "", commit: "", error: "", done: false }, ctx);
+	}
+
+	/** What of Pi project `workspace`'s code can start in a sandbox. Reads its folder with git, and asks GitHub. */
+	async look(
+		workspace: WorkspaceId,
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<{ readonly code: ProjectCode; readonly machine: string }> {
+		const { name, kind } = await this.#infoOf(workspace, ctx);
+		if (kind !== Project.name) throw invalid("args", "hatchway-sandboxes: not a project");
+		const said = (await nearestDefaults(workspace, ctx)).location;
+		const at = said?.kind === "folder" ? said.location : undefined;
+		const answer = (problem: ProjectCode["problem"], code: Partial<ProjectCode> = {}) => ({
+			code: { name, problem, repo: "", branch: "", here: "", path: "", uncommitted: 0, unpushed: 0, ...code },
+			machine: at?.machine ?? "",
+		});
+		if (at === undefined) return answer("folder");
+		let found: FolderCode | null;
+		const things = await ctx.get(Things, {});
+		try {
+			const host = await reachMachine(things, this.#deps.keep.value, workspace, at.machine, ctx);
+			if (host === undefined) return answer("folder");
+			found = await folderCode(host.env, at.folder, ctx);
+		} catch (error) {
+			if (ctx.abortSignal?.aborted === true) throw error;
+			return answer("folder");
+		} finally {
+			things.release();
+		}
+		if (found === null) return answer("git");
+		const { branch: here, ...code } = found;
+		if (code.repo === "") return answer("github", { ...code, here });
+		const branch = await this.#deps.github.startsAt(code.repo, here);
+		return branch === null ? answer("access", { ...code, here }) : answer("none", { ...code, here, branch });
+	}
+
+	/**
+	 * A session started on Hatchway inside a Pi project, by Pi's own location picker, starts with that project's code.
+	 * Only for a folder on this Mac: whoever starts sessions there has this Mac's GitHub login at hand already, which
+	 * someone with another machine alone hasn't.
+	 */
+	async #fromPlace(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+		if ((await this.#deps.codes.get({ session }, ctx)) !== null) return;
+		try {
+			const { parent } = await this.#infoOf(session, ctx);
+			if (parent === null || (await this.#infoOf(parent, ctx)).kind !== Project.name) return;
+			const { code, machine } = await this.look(parent, ctx);
+			if (code.problem !== "none") return;
+			if (machine !== (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value) return;
+			await this.plan(session, { repo: code.repo, branch: code.branch, path: code.path }, ctx);
+		} catch (error) {
+			if (ctx.abortSignal?.aborted === true) throw error;
+			// An empty sandbox beats none.
+			reportError("hatchway-sandboxes: reading the project's code", error, ctx);
+		}
+	}
+
+	/** Where session `session` starts in its sandbox: in the code asked for, or the empty work folder without any. */
+	async #startFolder(
+		things: Reference<typeof Things>,
+		session: SessionId,
+		thing: SandboxId,
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<FolderPath> {
+		const work = await this.#workFolder(things, session, thing, ctx);
+		const code = await this.#deps.codes.get({ session }, ctx);
+		if (code === null || code.repo === "" || code.error !== "") return work;
+		if (code.done) return code.folder as FolderPath;
+		try {
+			const { folder, commit } = await this.#bringCode(things, session, thing, work, code, ctx);
+			await this.#deps.codes.set({ ...code, folder, commit, done: true }, ctx);
+			const text =
+				`This sandbox started with ${code.repo}, branch ${code.branch} at ${commit.slice(0, 7)}, in ${folder}: what was ` +
+				"on GitHub then. Changes someone left on their own computer are not here. `git push` goes through Hatchway's " +
+				"GitHub access, which may ask the person to allow it: push only when they ask.";
+			await this.#note(session, "Project code", "code", text, ctx);
+			return folder;
+		} catch (error) {
+			if (ctx.abortSignal?.aborted === true) throw error;
+			const why = error instanceof Error ? error.message : String(error);
+			await this.#deps.codes.set({ ...code, error: why, done: true }, ctx);
+			const text =
+				`This sandbox was to start with ${code.repo}, which couldn't be brought here: ${why} It is empty. Say so ` +
+				"before you do anything that needs the code.";
+			await this.#note(session, "Project code", "code", text, ctx);
+			return work;
+		}
+	}
+
+	/** Puts the repository `code` names below `work` in the sandbox, fetched with this Mac's login and handed over. */
+	async #bringCode(
+		things: Reference<typeof Things>,
+		session: SessionId,
+		thing: SandboxId,
+		work: FolderPath,
+		{ repo, branch, path }: Code,
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<{ readonly folder: FolderPath; readonly commit: string }> {
+		const bundle = await this.#deps.github.fetch(repo, branch);
+		const host = await reachMachine(things, this.#deps.keep.value, session, thing, ctx);
+		if (host === undefined) throw new Error("The sandbox can't be reached.");
+		const top = appendedPath(work, repo.split("/")[1] ?? "app");
+		const file = appendedPath(work, `.pi-${randomBytes(6).toString("hex")}.bundle`);
+		if (top === undefined || file === undefined) throw new Error("The sandbox's work folder isn't a full path.");
+		const wrote = await host.env.writeFile(file, bundle, ctx);
+		if (!wrote.ok) throw new Error(`The code couldn't be copied over: ${wrote.error.message}`);
+		let out = "";
+		let failure = "";
+		const ran = await host.env.exec(
+			UNBUNDLE,
+			{
+				cwd: work,
+				env: { B: file, D: top, BRANCH: branch, URL: `https://github.com/${repo}.git` },
+				timeout: 300,
+				onOutput: (text, _context, { stream }) => {
+					if (stream === "stdout") out += text;
+					else failure += text;
+				},
+			},
+			ctx,
+		);
+		if (!ran.ok) throw new Error(ran.error.message);
+		if (ran.value.exitCode !== 0) throw new Error(failure.trim() || "git failed in the sandbox.");
+		const wanted = path === "" ? top : appendedPath(top, path);
+		const placed = await placedFolder(host.env, wanted ?? top, ctx);
+		if (!placed.ok) throw new Error(`There is no ${path} on ${branch}.`);
+		return { folder: placed.value, commit: out.trim() };
+	}
+
+	async #infoOf(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
+		const held = await ctx.get(Workspace, { workspace });
+		try {
+			return await until(held.info, (info) => info !== undefined, ctx);
+		} finally {
+			held.release();
 		}
 	}
 
@@ -623,6 +796,7 @@ class SandboxHub {
 			this.#revokeBox(row.box);
 		}
 		await this.#deps.store.forgetSession({ session }, ctx);
+		await this.#deps.codes.forget({ session }, ctx);
 		return null;
 	}
 

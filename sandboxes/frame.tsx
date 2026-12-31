@@ -2,26 +2,32 @@
 // works on a Sandbox (its own), on New sandbox, on a Workspace (until its sandbox has its name) or on a connected computer. A composer part of the `below` slot, where
 // it draws nothing: it marks the composer's field (`data-hatchway-sandbox`) for `frame.css` to draw the border, glow
 // and corner marks over, and draws the tab (the mark and its words) inside the field, absolutely placed, so neither
-// adds any layout. On a start screen no hook says where the session will work: the sentence over the field does, and
-// the dropdown's choice does when the sentence shows the place's own default (`useStartWhere`).
+// adds any layout. Only Hatchway's own places are framed. On a start screen `useStartWhere` says which it will be.
 
-import type { SessionId, ThingId } from "@earendil-works/pi-roam/v1";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { createPortal, useMessages, useTargetNames } from "@earendil-works/pi-roam/v1/web";
+import { createPortal, useTargetNames } from "@earendil-works/pi-roam/v1/web";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useLayoutEffect, useRef, useState } from "react";
-import { NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
+import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
-import { messages } from "./messages.ts";
-import { useStartWhere } from "./where-menu.tsx";
+import { type StartWhere, useStartWhere } from "./start-where.ts";
 
 /** No machine to ask about (none picked yet, or no session): an empty ask. */
 const NONE: readonly ThingId[] = [];
 
-/** What the composer part marks: a sandbox (`sandbox · <name>`) or a computer (`machine · <name>`). */
-type FrameKind = "sandbox" | "machine";
+/** What the composer part marks: the tab's icon says it, its words are the name alone. */
+type FrameKind = StartWhere["kind"];
+
+/** Hatchway's own places. */
+const FRAMED: ReadonlyMap<string, FrameKind> = new Map([
+	[Sandbox.name, "sandbox"],
+	[NewSandbox.name, "sandbox"],
+	[NewRailwaySandbox.name, "sandbox"],
+	[Workspace.name, "sandbox"],
+	[ConnectedMachine.name, "machine"],
+]);
 
 /** The composer part: inside a session, its shown conversation's frame when that works on a sandbox or machine. */
 export function SandboxFramePart({ where }: ComposerButtonProps) {
@@ -29,23 +35,10 @@ export function SandboxFramePart({ where }: ComposerButtonProps) {
 	return <ConversationFrame conversation={where.conversation} session={where.session} />;
 }
 
-/** The start screen's frame: what the sentence over the field and the dropdown say the session will use. */
-function StartFrame({ workspace }: { readonly workspace: Parameters<typeof useStartWhere>[0] }) {
-	const { t } = useMessages(messages);
+/** The start screen's frame: around the message box while its session will work at one of Hatchway's places. */
+function StartFrame({ workspace }: { readonly workspace: WorkspaceId }) {
 	const where = useStartWhere(workspace);
-	switch (where.kind) {
-		case "this-pi":
-		case "loading":
-			return null;
-		case "hatchway":
-			return <FrameMark kind="sandbox" label={t("frameLabel", t("whereHatchway"))} />;
-		case "railway":
-			return <FrameMark kind="sandbox" label={t("frameLabel", t("whereRailway"))} />;
-		case "workspace":
-			return <FrameMark kind="sandbox" label={t("frameLabel", where.name)} />;
-		case "machine":
-			return <FrameMark kind="machine" label={t("frameMachine", where.name)} />;
-	}
+	return where === undefined ? null : <FrameMark kind={where.kind} label={where.name} />;
 }
 
 /** Marks the composer's field with the frame while `session`'s conversation works on a sandbox or a computer. */
@@ -56,7 +49,6 @@ function ConversationFrame({
 	readonly session: SessionId;
 	readonly conversation: ConversationKey | undefined;
 }) {
-	const { t } = useMessages(messages);
 	const location = useConversationLocation(session, conversation);
 	const chosen = location.kind === "ready" ? location.chosen : null;
 	const machine = chosen === null ? undefined : chosen.machine;
@@ -68,15 +60,9 @@ function ConversationFrame({
 	if (machine === undefined) return null;
 	const named = names.things.get(machine);
 	if (named === undefined) return null;
-	if (named.kind === ThisDevice.name) return null;
-	if (named.kind === Sandbox.name) return <FrameMark kind="sandbox" label={t("frameLabel", named.name)} />;
-	if (named.kind === NewSandbox.name) return <FrameMark kind="sandbox" label={t("frameLabel", t("whereHatchway"))} />;
-	if (named.kind === NewRailwaySandbox.name)
-		return <FrameMark kind="sandbox" label={t("frameLabel", t("whereRailway"))} />;
-	// A workspace: the frame names it until the session's sandbox has its own name.
-	if (named.kind === Workspace.name) return <FrameMark kind="sandbox" label={t("frameLabel", named.name)} />;
-	// A connected computer, an SSH host, a Radius machine or any other computer: the same frame, a machine's words.
-	return <FrameMark kind="machine" label={t("frameMachine", named.name)} />;
+	// Another plugin's machine is that plugin's to frame.
+	const kind = FRAMED.get(named.kind);
+	return kind === undefined ? null : <FrameMark kind={kind} label={named.name} />;
 }
 
 /**

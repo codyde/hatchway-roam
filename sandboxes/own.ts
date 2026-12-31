@@ -19,7 +19,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { BoxFacts, ConnectedMachineId, Provider, SandboxId, WorkspaceThingId } from "./contract.ts";
+import { BoxFacts, ConnectedMachineId, ProjectCode, Provider, SandboxId, WorkspaceThingId } from "./contract.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
 /** What the agent reads when its session's sandbox was deleted at the hub: no new one is made for it. */
@@ -214,6 +214,10 @@ export const SandboxService = sandboxesPlugin.local("service", {
 		 * is where the session works in it.
 		 */
 		ensure: method(obj({ session: SessionId, provider: Provider, from: opt(WorkspaceThingId) }), EnsureAnswer),
+		/** What of Pi project `workspace`'s code can start in a sandbox. */
+		look: method(obj({ workspace: WorkspaceId }), ProjectCode),
+		/** Has session `session`, just made, start with `branch` of `repo`, in `path` of it; empty where `repo` is. */
+		plan: method(obj({ session: SessionId, repo: str(), branch: str(), path: str() })),
 		/** The relay target of machine `machine` (a Sandbox thing or a ConnectedMachine) for `holder`. */
 		target: method(obj({ machine: str<MachineId>(), holder: RelayHolder }), RelayTarget),
 		/** Checks Sandbox thing `thing`'s box at the hub (refusing a gone one) and answers its id and name. */

@@ -12,6 +12,7 @@ import { GONE_MESSAGE, SandboxService, SandboxStore } from "../own.ts";
 import {
 	archiveSession,
 	eventually,
+	newRailwaySandboxId,
 	newSandboxId,
 	type Running,
 	removeSession,
@@ -337,10 +338,15 @@ it("resumes a Railway start with the same provider and key after a restart", asy
 
 it("renames the seeded New sandbox thing once, only while it still has the old name", async () => {
 	const id = await newSandboxId(running.server);
-	assert.equal(await thingName(running.server, id), "Hatchway sandbox");
+	assert.equal(await thingName(running.server, id), "Hatchway");
 	await renameThing(running.server, id, "New sandbox");
 	await running.restart();
-	await eventually(async () => (await thingName(running.server, id)) === "Hatchway sandbox");
+	const railway = await newRailwaySandboxId(running.server);
+	await eventually(async () => (await thingName(running.server, id)) === "Hatchway");
+	assert.equal(await thingName(running.server, railway), "Hatchway on Railway");
+	await renameThing(running.server, railway, "Railway sandbox");
+	await running.restart();
+	await eventually(async () => (await thingName(running.server, railway)) === "Hatchway on Railway");
 	await renameThing(running.server, id, "My sandbox");
 	await running.restart();
 	// A name someone chose is left alone.

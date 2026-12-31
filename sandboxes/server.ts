@@ -12,8 +12,10 @@ import { piEnvDaemons } from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { serveCodeStore } from "./code-store.ts";
 import { NewRailwaySandbox, NewSandbox } from "./contract.ts";
 import { doorOf } from "./door.ts";
+import { type GitHub, github } from "./github.ts";
 import type { Hub } from "./hub.ts";
 import { hubClient } from "./hub-client.ts";
 import { connectedMachineConnector, serveConnectedMachine, serveMachineStore } from "./machine.ts";
@@ -27,6 +29,7 @@ import { servePreviews } from "./previews.ts";
 import { sandboxConnector, serveSandbox } from "./sandbox.ts";
 import { serveService } from "./service.ts";
 import { serveSessionSandbox } from "./session-sandbox.ts";
+import { serveStarts } from "./starts.ts";
 import { serveStore } from "./store.ts";
 import { serveWorkspace, serveWorkspaceStore, workspaceConnector } from "./workspace.ts";
 import { WorkspaceStore } from "./workspace-store.ts";
@@ -45,6 +48,9 @@ function hubForServer(): Hub {
 	return hubClient({ config });
 }
 
+/** Where a test in this process leaves the GitHub the plugin asks instead. */
+const FAKE_GITHUB = Symbol.for("hatchway-roam.fake-github");
+
 export default defineFacet((host, self) => {
 	self.contribute(Preferences, [BeforeSandbox]);
 	const hub = hubForServer();
@@ -59,13 +65,16 @@ export default defineFacet((host, self) => {
 		daemons,
 		script: () => readFileSync(pluginFile("door/post.py"), "utf8"),
 	});
+	const gitHub = (globalThis as { [FAKE_GITHUB]?: GitHub })[FAKE_GITHUB] ?? github();
 	serveStore(host);
+	serveCodeStore(host);
+	serveStarts(host);
 	serveMachineStore(host);
 	serveMachineSync(host, hub);
 	serveWorkspaceStore(host);
 	serveWorkspaceSync(host, hub);
 	serveWorkspace(host, hub);
-	serveService(host, { hub, door, postBox });
+	serveService(host, { hub, door, postBox, github: gitHub });
 	serveNewSandbox(host, hub, { kind: NewSandbox, account: (ctx) => hub.account(ctx) });
 	serveNewSandbox(host, hub, { kind: NewRailwaySandbox, account: (ctx) => hub.railway(ctx) });
 	serveSandbox(host);

@@ -1,7 +1,7 @@
-// Screenshots of the workspaces parts for review, into .shots/ws: the start screen's dropdown with its From a
-// workspace group open, the framed field on a workspace choice, and a workspace's Settings, in dark and light at
+// Screenshots of the workspaces parts for review, into .shots/ws: the sidebar's Hatchway group with its
+// workspaces open, the framed field of a session on one, and a workspace's Settings, in dark and light at
 // 1440x900 (desktop) and 390x844 (phone), with the ../look plugin loaded and its stillwater look applied. Checks the
-// layout numerically as it goes (menus, frame tab and Settings rows stay in the viewport and apart) and writes
+// layout numerically as it goes (frame tab and Settings rows stay in the viewport and apart) and writes
 // layout.json beside the pictures.
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -26,12 +26,6 @@ const SIZES = [
 	{ name: "desktop", width: 1440, height: 900, phone: false },
 	{ name: "phone", width: 390, height: 844, phone: true },
 ] as const;
-
-const inside = (inner: Rect, outer: Rect): boolean =>
-	inner.left >= outer.left - 0.5 &&
-	inner.right <= outer.right + 0.5 &&
-	inner.top >= outer.top - 0.5 &&
-	inner.bottom <= outer.bottom + 0.5;
 
 const overlaps = (a: Rect, b: Rect): boolean =>
 	a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
@@ -61,7 +55,6 @@ async function settle(page: Page): Promise<void> {
 type Geometry = {
 	viewport: { width: number; height: number };
 	overflow: number;
-	menu?: { popup: Rect; items: readonly { key: string; rect: Rect; textRight: number }[] };
 	frame?: { field: Rect; tab: Rect | null; label: string | null; controls: readonly Rect[]; message: Rect | null };
 	settings?: { box: Rect; rows: readonly Rect[] };
 };
@@ -70,17 +63,6 @@ function measure(page: Page): Promise<Geometry> {
 	return page.browser.evaluate<Geometry>(`(() => {
 		const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
 		const out = { viewport: { width: innerWidth, height: innerHeight }, overflow: document.documentElement.scrollWidth - innerWidth };
-		const menu = document.querySelector("[data-hatchway-where-menu]");
-		if (menu !== null) {
-			out.menu = {
-				popup: rect(menu),
-				items: [...menu.querySelectorAll("[data-hatchway-where-item]")].map((item) => {
-					const text = item.querySelector("[data-hatchway-where-text]");
-					const rights = text === null ? [] : [...text.querySelectorAll("*")].map((each) => each.getBoundingClientRect().right);
-					return { key: item.getAttribute("data-hatchway-where-item") ?? "", rect: rect(item), textRight: Math.max(0, ...rights) };
-				}),
-			};
-		}
 		const field = document.querySelector("[data-composer-field]");
 		if (field !== null && field.hasAttribute("data-hatchway-sandbox")) {
 			const tab = document.querySelector("[data-hatchway-sandbox-tab]");
@@ -145,7 +127,7 @@ export async function captureWorkspaceShots(): Promise<{ shots: string[]; failur
 			const label = `${scheme} ${size.name}`;
 			try {
 				await page.open("/?app=pi.coding.app");
-				await browser.wait(`document.querySelector("[data-hatchway-where]") !== null`);
+				await browser.wait(`document.querySelector("[data-hatchway-rail]") !== null`);
 				await page.server.host.root(async (ctx) => {
 					await (await ctx.get((await import("../workspace-sync.ts")).WorkspaceSync, {})).wake({}, ctx);
 				}, context);
@@ -163,52 +145,33 @@ export async function captureWorkspaceShots(): Promise<{ shots: string[]; failur
 				await applyLook(page, scheme);
 				await settle(page);
 
-				// The dropdown with From a workspace open.
-				await browser.click("[data-hatchway-where]");
-				await browser.wait(`document.querySelector("[data-hatchway-where-menu]") !== null`);
+				// The sidebar's group with the workspaces open.
+				await browser.evaluate(`document.querySelector("[data-hatchway-rail] > button").click()`);
 				await browser.wait(
-					`document.querySelector("[data-hatchway-where-menu]")?.textContent?.includes("railgate") === true`,
+					`document.querySelector('[data-hatchway-workspace="railgate"]:not(:disabled)') !== null`,
 				);
 				await settle(page);
 				const open = await measure(page);
-				records.push({ page: "start-menu", ...size, scheme, ...open });
-				const viewport: Rect = { left: 0, top: 0, right: size.width, bottom: size.height };
+				records.push({ page: "sidebar", ...size, scheme, ...open });
 				if (open.overflow > 1) failures.push(`${label}: the page scrolls sideways (${open.overflow}px)`);
-				if (open.menu === undefined) failures.push(`${label}: no menu measured`);
-				else {
-					if (!inside(open.menu.popup, viewport))
-						failures.push(`${label}: the menu leaves the viewport: ${JSON.stringify(open.menu.popup)}`);
-					for (const item of open.menu.items) {
-						if (!inside(item.rect, open.menu.popup))
-							failures.push(`${label}: item ${item.key} leaves the menu: ${JSON.stringify(item.rect)}`);
-						if (item.textRight > item.rect.right + 0.5)
-							failures.push(
-								`${label}: item ${item.key} overflows its row: ${item.textRight} > ${item.rect.right}`,
-							);
-					}
-				}
-				const shot = join(OUT, `start-menu-${scheme}-${size.width}.png`);
+				const shot = join(OUT, `sidebar-${scheme}-${size.width}.png`);
 				await browser.screenshot(shot);
 				shots.push(shot);
 
-				// Choose the workspace: the frame and its tab on the field.
-				await browser.evaluate(`(() => {
-					document.querySelector('[data-hatchway-where-menu] [data-hatchway-where-item="${id}"]')?.click();
-					return true;
-				})()`);
+				// A session on the workspace: the frame and its tab on the field.
+				await browser.evaluate(`document.querySelector('[data-hatchway-workspace="railgate"]').click()`);
 				await browser.wait(
-					`document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label") === "sandbox · railgate"`,
+					`document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label") === "railgate"`,
 				);
 				await applyLook(page, scheme);
 				await settle(page);
 				const framed = await measure(page);
-				records.push({ page: "start-framed", ...size, scheme, ...framed });
+				records.push({ page: "framed", ...size, scheme, ...framed });
 				if (framed.frame === undefined || framed.frame.tab === null)
 					failures.push(`${label}: no frame tab measured`);
 				else {
 					const { field, tab, controls, message } = framed.frame;
-					if (framed.frame.label !== "sandbox · railgate")
-						failures.push(`${label}: the frame says ${framed.frame.label}`);
+					if (framed.frame.label !== "railgate") failures.push(`${label}: the frame says ${framed.frame.label}`);
 					if (tab.left < field.left - 0.5 || tab.right > field.right + 0.5)
 						failures.push(`${label}: the tab leaves the field sideways: ${JSON.stringify(tab)}`);
 					if (tab.top < field.top - 20 || tab.bottom > field.bottom)
@@ -218,7 +181,7 @@ export async function captureWorkspaceShots(): Promise<{ shots: string[]; failur
 					if (message !== null && overlaps(tab, message))
 						failures.push(`${label}: the tab covers the message box`);
 				}
-				const framedShot = join(OUT, `start-framed-${scheme}-${size.width}.png`);
+				const framedShot = join(OUT, `framed-${scheme}-${size.width}.png`);
 				await browser.screenshot(framedShot);
 				shots.push(framedShot);
 

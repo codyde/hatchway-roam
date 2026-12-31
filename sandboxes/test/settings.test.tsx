@@ -155,7 +155,7 @@ it("a sandbox's Settings says how it stands in words and does what it says", asy
 
 	// Running: size, runner, Nap, Delete, the link; no tick and no toggle for the state.
 	await showsState("running", "Running");
-	await page.screen.findByText("2 vCPUs · 4 GB memory");
+	await page.screen.findByText("2 vCPUs, 4 GB memory");
 	await page.screen.findByText("test-runner");
 	assert.ok(page.screen.queryByRole("button", { name: "Wake" }) === null, "no Wake while it runs");
 	const link = page.screen.getByRole("link", { name: "Your sandboxes at hatchway.run" });

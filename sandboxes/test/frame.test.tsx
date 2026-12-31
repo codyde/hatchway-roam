@@ -99,7 +99,7 @@ it("the frame appears on New sandbox, goes when the session moves elsewhere, and
 	page.render(<SessionFrame session={session} />);
 
 	// Before the box exists the frame names Hatchway's sandbox.
-	await page.screen.findByText("sandbox · Hatchway");
+	await page.screen.findByText("Hatchway");
 	await waitFor(() =>
 		assert.equal(
 			document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox"),
@@ -120,16 +120,16 @@ it("the frame appears on New sandbox, goes when the session moves elsewhere, and
 		),
 	);
 	await page.loaded();
-	assert.ok(page.screen.queryByText(/^sandbox · /) === null, "no frame words on This device");
+	assert.ok(rectOf("[data-hatchway-sandbox-tab]") === null, "no frame words on This device");
 
 	// Its own sandbox, made at the hub: the frame names it as the hub does.
 	const sandbox = await ensure(session);
 	const named = await page.things.thing(sandbox);
 	assert.ok(named !== undefined, "the sandbox thing is there");
-	await page.screen.findByText(`sandbox · ${named.name}`);
+	await page.screen.findByText(named.name);
 	assert.equal(
 		document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label"),
-		`sandbox · ${named.name}`,
+		named.name,
 	);
 });
 
@@ -138,7 +138,7 @@ it("the frame adds no layout and covers neither the message, the controls, the n
 	const newSandboxId = await newSandbox();
 	const session = await sessionOnNewSandbox(page, newSandboxId);
 	page.render(<SessionFrame session={session} />);
-	await page.screen.findByText("sandbox · Hatchway");
+	await page.screen.findByText("Hatchway");
 	await settled();
 
 	const on = measure();
@@ -193,7 +193,7 @@ it("the frame adds no layout and covers neither the message, the controls, the n
 	// At 390px the frame still fits: inside the field, inside the screen, and the field still doesn't move.
 	await page.setViewport(PHONE);
 	await moveTo(session, newSandboxId, "/root");
-	await page.screen.findByText("sandbox · Hatchway");
+	await page.screen.findByText("Hatchway");
 	await settled();
 	const phone = measure();
 	assert.ok(phone.field !== null && phone.frame !== null, "the field and the frame are drawn at 390px");
@@ -228,7 +228,7 @@ it("a session on a connected computer shows the machine frame, and its long name
 	const machine = await addConnectedMachine({ id: "m1", name: "m1-pro", platform: "linux", version: "1.0.0" });
 	const session = await sessionOnMachine(page, machine);
 	page.render(<SessionFrame session={session} />);
-	await page.screen.findByText("machine · m1-pro");
+	await page.screen.findByText("m1-pro");
 	assert.equal(document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-kind"), "machine");
 	assert.equal(
 		document.querySelector("[data-hatchway-sandbox-tab]")?.getAttribute("data-hatchway-sandbox-tab-kind"),
@@ -238,7 +238,7 @@ it("a session on a connected computer shows the machine frame, and its long name
 	const longName = "a-very-long-computer-name-".repeat(6);
 	await page.things.rename({ thing: machine, name: longName });
 	await page.setViewport(PHONE);
-	await page.screen.findByText(`machine · ${longName}`);
+	await page.screen.findByText(longName);
 	await settled();
 	const shown = measure();
 	assert.ok(shown.field !== null && shown.frame !== null && shown.label !== null);
@@ -258,7 +258,7 @@ it("a session on a connected computer shows the machine frame, and its long name
 		assert.equal(document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox"), null),
 	);
 	await page.loaded();
-	assert.ok(page.screen.queryByText(/^machine · /) === null, "no frame words on This device");
+	assert.ok(rectOf("[data-hatchway-sandbox-tab]") === null, "no frame words on This device");
 });
 
 it("a long sandbox name is cut with an ellipsis, the tab staying inside the field", async () => {
@@ -269,7 +269,7 @@ it("a long sandbox name is cut with an ellipsis, the tab staying inside the fiel
 	const sandbox = await ensure(session);
 	const longName = "a-very-long-sandbox-name-".repeat(8);
 	await page.things.rename({ thing: sandbox, name: longName });
-	await page.screen.findByText(`sandbox · ${longName}`);
+	await page.screen.findByText(longName);
 	await settled();
 	const shown = measure();
 	assert.ok(

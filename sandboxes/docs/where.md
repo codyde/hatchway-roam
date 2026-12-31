@@ -1,25 +1,28 @@
-# Where a session runs: the dropdown
+# Where a session runs
 
-The start screen's message box has one dropdown, beside Send. It says where sessions started here will work:
+Pi Roam's own location picker is the one place that lists every machine, whoever's plugin it is. This plugin adds its
+machines to it and nothing around it: no menu of its own beside Send, so Hatchway never decides how another provider's
+sandboxes are shown, and works the same whether or not another is installed.
 
-```text
-  This Pi                     ✓      the place's own default on this Mac (a project's folder, or a scratch folder)
-  ─ Connected ─
-  m1-pro                             every other machine at the place: Hatchway computers, SSH hosts, Radius machines
-  studio            Offline          shown, not choosable, while offline
-  ─ New sandbox ─
-  Hatchway                           a new sandbox for this session
-  Railway                            the same, in the person's Railway workspace; "Not connected" when not linked
-```
+- **The sidebar's group** (`rail.tsx`) starts sessions in one press through the workspace's own make, as the person. The
+  location goes with the session alone: the place's Session defaults stay as they are.
+- **Names** are the machines' own: "Hatchway" and "Hatchway on Railway", so what one works through comes first. Things
+  still named by an earlier version are renamed once; a name a person gave stays.
+- **The frame** (`frame.tsx`) is drawn for this plugin's machines only, its words the place's name alone. On a start
+  screen Pi has no hook that says the location, so `start-where.ts` reads its sentence.
+- **Use for new sessions** in a machine's Settings is what writes the Session defaults (`use-for-new.ts`).
 
-- The closed button shows the choice: a small icon and the name, "This Pi" first.
-- The choice is the place's Session defaults' location, as `use-for-new.ts` writes it, so it sticks per place. Leaving This Pi keeps what the default was; choosing This Pi puts it back. Choosing another machine means a new scratch folder there.
-- A folder picked by hand in Pi Roam's own sentence wins for that one session, and the dropdown then shows the machine that sentence names, not the default.
-- A sandbox chosen: the frame, labelled `sandbox · Hatchway` or `sandbox · Railway` until it has a name. A connected computer: the same frame labelled `machine · m1-pro`, in a session too. This Pi: no frame.
+## A project's code
+
+`Starts` (owners only) looks at a Pi project's folder with git on its own machine (`project-code.ts`), asks GitHub which
+branch can start (`github.ts`), and makes the session. What it starts with is a row of `code-store.ts`; `ensure` brings it
+in as a git bundle after the work folder and before the session moves. A session started on Hatchway by Pi's picker
+inside a project gets the same, but only for a folder on This device: whoever starts sessions there has this Mac's GitHub
+login at hand already. A failure is a note for the agents, never an error of the start.
 
 ## Railway
 
-`NewRailwaySandbox` is `NewSandbox` with `provider: "railway"` at the create. All the rest is one path: measured live, the door, exec, files, nap and wake work unchanged (create 3.4 s, first connect 2 s, wake from a nap about 10 s). The seeded thing named "New sandbox" is renamed "Hatchway sandbox" once, only while it still has the old name.
+`NewRailwaySandbox` is `NewSandbox` with `provider: "railway"` at the create. All the rest is one path: measured live, the door, exec, files, nap and wake work unchanged (create 3.4 s, first connect 2 s, wake from a nap about 10 s).
 
 ## Connected computers
 

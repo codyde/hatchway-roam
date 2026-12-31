@@ -1,9 +1,10 @@
-// The plugin's web facet: the kinds' look (their marks and Settings parts), the Where dropdown beside Send, the
+// The plugin's web facet: the kinds' look (their marks and Settings parts), the sidebar's group, the
 // sandbox frame around a session's message box, and the plugin's texts. The kinds are configuration: shared through
 // their place, no views.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LanIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { PreviewPane } from "./contract.web.ts";
@@ -21,8 +22,8 @@ import {
 	NewSandboxSettings,
 } from "./new-sandbox-settings.tsx";
 import { sandboxesPlugin } from "./plugin.ts";
+import { HATCHWAY_SECTION, START_FROM } from "./rail.tsx";
 import { SANDBOX_READ, SandboxSettings } from "./sandbox-settings.tsx";
-import { WhereMenuPart } from "./where-menu.tsx";
 import { WORKSPACE_READ, WorkspaceSettings } from "./workspace-settings.tsx";
 
 export default defineFacet((_host, self) => {
@@ -61,7 +62,8 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		settings: { component: WorkspaceSettings, read: WORKSPACE_READ },
 	});
-	composerPart(self, { slot: "controls", part: sandboxesPlugin.id("where-menu"), component: WhereMenuPart });
+	self.contribute(CodingRailSections, [HATCHWAY_SECTION]);
+	self.contribute(CodingRailActions, [START_FROM]);
 	composerPart(self, { slot: "below", part: sandboxesPlugin.id("sandbox-frame"), component: SandboxFramePart });
 	self.contribute(SessionParts, [
 		sidePart({

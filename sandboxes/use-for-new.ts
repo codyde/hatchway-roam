@@ -2,7 +2,7 @@
 // defaults' location, written through the sessions plugin's own call by a person who may edit them, so everything
 // that starts sessions there follows it. Any default on This device counts as This Pi; leaving This Pi keeps what the
 // default was, per defaults thing in the person's preference, and choosing This Pi puts it back. One hook for the
-// start screen's dropdown and every machine's "Use for new sessions".
+// start screen's frame and every machine's "Use for new sessions".
 
 import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
@@ -47,7 +47,7 @@ export function useForNew(workspace: WorkspaceId) {
 	const [before, setBefore] = usePreference(BeforeSandbox);
 	const location = nearest.kind === "ready" ? (nearest.defaults?.location ?? null) : null;
 	const choice = choiceOf(location, device);
-	const choose = (next: WhereChoice, folder?: string): void => {
+	const choose = (next: WhereChoice): void => {
 		if (edit === undefined || thing === undefined || next === choice) return;
 		void action.run(async (ctx: Context) => {
 			if (next === "this-pi") {
@@ -56,16 +56,7 @@ export function useForNew(workspace: WorkspaceId) {
 			}
 			// Kept first: leaving This Pi must always be able to come back to what it was.
 			if (choice === "this-pi") await setBefore({ ...before, [thing]: location }, ctx);
-			// A workspace starts in its repository folder; any other machine in a scratch folder there.
-			await edit.setFields(
-				{
-					location:
-						folder === undefined
-							? { kind: "scratch", machine: next }
-							: { kind: "folder", location: { machine: next, folder } },
-				},
-				ctx,
-			);
+			await edit.setFields({ location: { kind: "scratch", machine: next } }, ctx);
 		});
 	};
 	return {

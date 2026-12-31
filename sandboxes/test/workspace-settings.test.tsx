@@ -104,7 +104,7 @@ it("a building or failed workspace says so, and a failed rebuild says the old te
 	});
 	page.render(<Settings target={{ kind: "thing", workspace: page.pi, thing }} />);
 	await waitFor(() => assert.equal(stateAttr(), "provisioning"));
-	await page.screen.findByText("Building · clone");
+	await page.screen.findByText("Building: clone");
 	await page.screen.findByText("Not built yet");
 
 	await changeWorkspace("ws-1", { state: "error", error: "clone: repository not found", step: null });

@@ -4,8 +4,8 @@ import { sandboxesPlugin } from "./plugin.ts";
 
 export const messages = sandboxesPlugin.messages({
 	en: {
-		newKind: "New sandbox",
-		railwayKind: "Railway sandbox",
+		newKind: "Hatchway",
+		railwayKind: "Hatchway on Railway",
 		workspaceKind: "Hatchway workspace",
 		tickWorkspaceEdit: "Rebuild the workspace",
 		machineKind: "Connected computer",
@@ -14,16 +14,41 @@ export const messages = sandboxesPlugin.messages({
 		signedOut: "This Mac isn't signed in to Hatchway. Run hatchway login, or sign in with Hatchway Desktop.",
 		notAgent: "Only this session's agents use its sandbox.",
 
-		// Where a session runs: the start screen's dropdown.
-		thisPi: "This Pi",
-		whereHatchway: "Hatchway",
-		whereRailway: "Railway",
-		whereConnected: "Connected",
-		whereNewSandbox: "New sandbox",
-		whereNewSandboxLine: "A new sandbox for this session",
-		whereOffline: "Offline",
-		whereRailwayNotLinked: "Railway isn't connected: connect it at hatchway.run",
-		whereSignedOut: "Not signed in to Hatchway",
+		// The sidebar's group, and starting from a Pi project.
+		railTitle: "Hatchway",
+		railNew: "New sandbox session",
+		railNewOnRailway: "New session on Railway",
+		railWorkspaces: "Start from a workspace",
+		railStartFrom: (name: string) => `New session on a copy of ${name}`,
+		railComputers: "Your computers",
+		railStartOn: (name: string) => `New session on ${name}`,
+		railSignedOut: "Not signed in to Hatchway",
+		newSession: "New session",
+		startFrom: "New session on Hatchway",
+		startTitle: (name: string) => `Work on ${name} in a Hatchway sandbox`,
+		startLooking: "Looking at the project's code",
+		startRepo: "Repository",
+		startBranch: "Branch",
+		startFolder: "Folder",
+		startCode: "Start with this code",
+		startCodeLine: "Off: the sandbox starts empty.",
+		startOn: "Run on",
+		startOnHatchway: "Hatchway",
+		startOnRailway: "Your Railway account",
+		startBranchElsewhere: (here: string, branch: string) =>
+			`${here} isn't on GitHub yet, so the sandbox starts from ${branch}. Push it first to work on it there.`,
+		startStays: (uncommitted: number, unpushed: number) => {
+			const files = uncommitted === 0 ? "" : `${uncommitted} changed ${uncommitted === 1 ? "file" : "files"}`;
+			const commits = unpushed === 0 ? "" : `${unpushed} unpushed ${unpushed === 1 ? "commit" : "commits"}`;
+			const both = [files, commits].filter((each) => each !== "").join(" and ");
+			return `${both} will stay on this computer. ${uncommitted === 0 ? "Push" : "Commit and push"} first to work on that there.`;
+		},
+		startNoFolder: "Its folder can't be reached now, so the sandbox starts empty.",
+		startNoGit: "Its folder isn't a git repository, so the sandbox starts empty.",
+		startNoGitHub: "Its repository isn't on GitHub, so the sandbox starts empty.",
+		startNoAccess: (repo: string) =>
+			`This Mac's GitHub login can't read ${repo}, so the sandbox starts empty. Run \`gh auth login\` in a terminal to change that.`,
+		startAct: "Start session",
 
 		// New sandbox's and Railway sandbox's Settings.
 		newAbout: "A session you start here gets a sandbox of its own at its first message.",
@@ -65,9 +90,9 @@ export const messages = sandboxesPlugin.messages({
 		stateUnknown: "Can't reach Hatchway",
 		sandboxSize: "Size",
 		sandboxSizeValue: (vcpus: number, memMib: number) =>
-			`${vcpus} vCPU${vcpus === 1 ? "" : "s"} · ${memMib % 1024 === 0 ? `${memMib / 1024} GB` : `${memMib} MB`} memory`,
+			`${vcpus} vCPU${vcpus === 1 ? "" : "s"}, ${memMib % 1024 === 0 ? `${memMib / 1024} GB` : `${memMib} MB`} memory`,
 		sandboxRunner: "Runner",
-		sandboxRunnerOffline: (runner: string) => `${runner} · offline`,
+		sandboxRunnerOffline: (runner: string) => `${runner} (offline)`,
 		nap: "Nap",
 		wake: "Wake",
 		deleteSandbox: "Delete sandbox",
@@ -78,8 +103,7 @@ export const messages = sandboxesPlugin.messages({
 		deleteSandboxAct: "Delete",
 		site: "Your sandboxes at hatchway.run",
 
-		// A workspace's Settings and the dropdown's From a workspace group.
-		whereFromWorkspace: "From a workspace",
+		// A workspace's Settings and its row in the sidebar.
 		workspaceAbout:
 			"A session started here gets a sandbox that is a copy of this workspace, in its repository folder.",
 		workspaceRepo: "Repository",
@@ -89,10 +113,9 @@ export const messages = sandboxesPlugin.messages({
 		workspaceRebuilding: "Rebuilding",
 		workspaceFailed: "Failed",
 		workspaceDeleting: "Deleting",
-		workspaceBuildingWhy: (step: string) => (step === "" ? "Building" : `Building · ${step}`),
+		workspaceBuildingWhy: (step: string) => (step === "" ? "Building" : `Building: ${step}`),
 		workspaceFailedWhy: (error: string) => (error === "" ? "Failed" : `Failed: ${error}`),
 		workspaceDeletingWhy: "Deleting",
-		workspaceNotReady: "Not ready yet",
 		workspaceBuilt: "Built",
 		workspaceBuiltAt: (when: string) => `Built ${when}`,
 		workspaceNotBuilt: "Not built yet",
@@ -110,10 +133,6 @@ export const messages = sandboxesPlugin.messages({
 		workspaceRebuildAct: "Rebuild",
 		workspaceNewProject: "New project from this workspace",
 		workspaceSite: "This workspace at hatchway.run",
-
-		// The frame around a session's message box.
-		frameLabel: (name: string) => `sandbox · ${name}`,
-		frameMachine: (name: string) => `machine · ${name}`,
 
 		// Previews and public links.
 		previewTitle: "Preview",

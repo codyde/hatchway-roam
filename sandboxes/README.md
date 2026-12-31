@@ -1,29 +1,37 @@
 # Hatchway Sandboxes
 
-Choose where a session works: this Mac, one of your connected computers, or a new sandbox at Hatchway or Railway. The
-agent's tools, files and terminals run there.
+Sessions that work in a sandbox of their own at Hatchway, or on one of your connected computers. The agent's tools, files
+and terminals run there.
 
-## Choosing
+## Starting
 
-The dropdown beside Send on the start screen says where sessions started there will work:
+**Hatchway** in the sidebar starts a session without changing where your other sessions start:
 
-- **This Pi**: this Mac, in the project's folder or a scratch folder. The default.
-- **Connected**: your computers at Hatchway (`hatchway add`), and any SSH hosts and Radius machines. Offline ones can't be
-  chosen.
-- **New sandbox**: **Hatchway** or **Railway** (once linked at hatchway.run). Each session gets one of its own, made at its
-  first message and never before.
+- **New sandbox session**: an empty sandbox. **New session on Railway**, once your Railway account is linked at
+  hatchway.run: the same, made there and still managed by Hatchway.
+- **Start from a workspace**: a copy of one of your workspaces.
+- **Your computers**: one connected at Hatchway (`hatchway add`), in a new folder there.
+- **New session on Hatchway**, in a Pi project's menu: that project's code. The dialog says which repository and branch
+  come along and what stays on this computer (changed files, unpushed commits, a branch GitHub doesn't have).
 
-The choice stays for that place: it is the place's Session defaults' location, so everyone who starts sessions there
-starts with it. **This Pi** puts back what was there before. A folder picked in the sentence above the box wins for that
-one session. Away from this Mac, the message box gets a frame naming where the session works.
+Pi's own location page lists all of them too, with every other machine this Pi knows: **Change location…** in the command
+menu, **Change folder** beside a project, or **No project** in the start screen's sentence. Hatchway chosen there inside a project whose folder is on this Mac starts with its code.
+**Use for new sessions** in each one's Settings makes it a place's default.
+
+The sandbox is made at the session's first message and never before. While a session works at one of these places, its
+message box has a frame with the place's name.
+
+A project's code comes from GitHub, fetched with this Mac's `gh` login and handed to the sandbox, which never gets the
+login. It goes to `/root/work/<repo>`. When it can't come, the sandbox starts empty and the agent says why. Pushing goes
+through Hatchway's own GitHub access, which may ask you to allow it.
 
 This Mac must be signed in to Hatchway (`hatchway login`, or Hatchway Desktop).
 
 ## Workspaces
 
 The account's Hatchway workspaces are kept in Global as **Hatchway workspace** things, one per workspace, by a sync
-once a minute while signed in. A workspace is shown in the dropdown under **From a workspace**, with its name and its
-repository; one still building or failed is shown, not choosable, with why. Choosing it starts sessions on a copy of its
+once a minute while signed in. The sidebar shows each with its name and its repository; one still building or failed says
+why instead of starting. A press starts a session on a copy of its
 template, in its repository folder (`/root/work/<repo>`): the first message makes the sandbox at Hatchway and moves the
 session onto it. The fast-forward to the newest commit is best effort: a failed one reaches the agents as a note, never
 an error.

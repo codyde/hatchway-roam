@@ -11,22 +11,24 @@ import {
 	nul,
 	obj,
 	oneOf,
+	Server,
 	type Static,
 	str,
 	union,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import { messages } from "./messages.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
 /**
- * "New sandbox": one per Pi, in Global. It is no computer: a session started on it gets a new sandbox at its agents'
+ * "Hatchway" among the machines: one per Pi, in Global. It is no computer: a session started on it gets a new sandbox at its agents'
  * first use, and moves onto it. `account` is the Hatchway login this Mac is signed in as (`null`: none).
  */
 export const NewSandbox = sandboxesPlugin.thing("new", {
 	implements: Machine,
 	version: 1,
-	seed: { name: "Hatchway sandbox", input: {} },
+	seed: { name: "Hatchway", input: {} },
 	input: obj({}),
 	state: { account: union([str(), nul()]) },
 	ticks: {},
@@ -41,7 +43,7 @@ export const NewSandboxId = str<NewSandboxId>();
 export const NewRailwaySandbox = sandboxesPlugin.thing("new-railway", {
 	implements: Machine,
 	version: 1,
-	seed: { name: "Railway sandbox", input: {} },
+	seed: { name: "Hatchway on Railway", input: {} },
 	input: obj({}),
 	state: { account: union([str(), nul()]) },
 	ticks: {},
@@ -178,3 +180,36 @@ export const Workspace = sandboxesPlugin.thing("workspace", {
 });
 export type WorkspaceThingId = IdOf<typeof Workspace>;
 export const WorkspaceThingId = str<WorkspaceThingId>();
+
+/** What of a Pi project's folder can start in a sandbox, and what stays behind. */
+export const ProjectCode = obj({
+	name: str(),
+	/**
+	 * Why its code can't come along: its folder can't be reached, it is no git repository, its repository isn't on
+	 * GitHub, or this Mac's GitHub login can't read it.
+	 */
+	problem: oneOf("none", "folder", "git", "github", "access"),
+	repo: str(),
+	/** The branch the sandbox starts on. */
+	branch: str(),
+	/** The branch the folder is on; another than `branch` when GitHub doesn't have it. */
+	here: str(),
+	/** Where in the repository the folder is; empty at its top. */
+	path: str(),
+	uncommitted: int(),
+	unpushed: int(),
+});
+export type ProjectCode = Static<typeof ProjectCode>;
+
+/** Starting in a sandbox from a Pi project, for Pi's owners. */
+export const Starts = sandboxesPlugin.remote("starts", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		look: method(obj({ workspace: WorkspaceId }), ProjectCode),
+		/** Starts a session in the project at `provider`, with its code or empty; the session's workspace. */
+		startFrom: method(obj({ workspace: WorkspaceId, provider: Provider, code: bool() }), WorkspaceId),
+	},
+});
