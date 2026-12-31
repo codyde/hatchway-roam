@@ -322,6 +322,18 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 			};
 		},
 
+		async models(context) {
+			const answer = await safe(
+				loginOrThrow(),
+				{ method: "GET", path: "/v1/models", timeoutMs: GET_TIMEOUT_MS },
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			return answer.json;
+		},
+
+		login: () => config(),
+
 		async exposures(context) {
 			const login = loginOrThrow();
 			const answer = await safe(

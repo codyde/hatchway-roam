@@ -5,6 +5,14 @@ import { sandboxesPlugin } from "./plugin.ts";
 export const messages = sandboxesPlugin.messages({
 	en: {
 		newKind: "Hatchway",
+		gatewayKind: "Hatchway",
+		gatewayAbout:
+			"Use the models of your Hatchway account here: the managed ones, your ChatGPT plan's, and those your own computers run.",
+		gatewayWho:
+			"Every session here can use them on your account, and so can guests in a session you share. A model on your own computer never switches to a paid one.",
+		gatewaySignedIn: "Uses this Mac's Hatchway sign-in",
+		gatewayUnlisted: "Hatchway's models can't be listed right now.",
+		gatewayOwnerOnly: "Only this Pi's owner can add their Hatchway models.",
 		railwayKind: "Hatchway on Railway",
 		workspaceKind: "Hatchway workspace",
 		tickWorkspaceEdit: "Rebuild the workspace",

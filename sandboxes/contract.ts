@@ -18,6 +18,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
+import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { ModelChoiceOrNull } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { sandboxesPlugin } from "./plugin.ts";
@@ -220,3 +221,17 @@ export const Starts = sandboxesPlugin.remote("starts", {
 		),
 	},
 });
+
+/**
+ * The models of the account's Hatchway gateway, as a model provider: the managed ones, those of the account's ChatGPT
+ * plan, and those its own computers run. Added by this Pi's owner where they should serve; every session below may
+ * use them, guests' messages there included.
+ */
+export const HatchwayModels = sandboxesPlugin.thing("models", {
+	implements: ModelProvider,
+	version: 2,
+	make: { atLeast: editor, for: "people" },
+	ticks: {},
+	input: obj({}),
+});
+export type HatchwayModelsId = IdOf<typeof HatchwayModels>;

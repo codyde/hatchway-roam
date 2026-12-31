@@ -99,6 +99,14 @@ export type FakeMachine = {
 };
 
 /** The Railway link the hub reports and checks on a Railway create. */
+export type FakeGateway = {
+	models: Record<string, unknown>[];
+	readonly asked: { readonly model: string; readonly body: Record<string, unknown>; readonly headers: string[] }[];
+	refusal: { readonly status: number; readonly message: string } | undefined;
+	/** Answers whose caller left before their end. */
+	stopped: number;
+};
+
 export type FakeRailway = {
 	configured: boolean;
 	connected: boolean;
@@ -205,6 +213,8 @@ export type FakeHub = {
 	readonly exposures: ReadonlyMap<string, FakeExposure>;
 	/** How many exposure names to refuse as taken. */
 	readonly names: { refuse: number };
+	/** The model gateway: its list, what a completion asked for, and the word it answers with (or a refusal). */
+	readonly gateway: FakeGateway;
 	close(): Promise<void>;
 };
 
@@ -274,6 +284,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const children = new Set<() => void>();
 	/** How many exposure names to refuse as taken. */
 	const names = { refuse: 0 };
+	const gateway: FakeGateway = { models: [], asked: [], refusal: undefined, stopped: 0 };
 	const exposures = new Map<string, FakeExposure>();
 	const exposureKeys = new Map<string, { readonly hash: string; readonly status: number; readonly body: string }>();
 	let nextExposure = 0;
@@ -1088,6 +1099,32 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			sendJson(res, 200, { machines: [...machines.values()].map(machineJson) });
 			return;
 		}
+		if (req.method === "GET" && url.pathname === "/v1/models") {
+			sendJson(res, 200, { object: "list", data: gateway.models });
+			return;
+		}
+		if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
+			const body = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>;
+			const model = String(body.model);
+			gateway.asked.push({ model, body, headers: Object.keys(req.headers).sort() });
+			if (gateway.refusal !== undefined) {
+				sendJson(res, gateway.refusal.status, { error: { message: gateway.refusal.message } });
+				return;
+			}
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: unknown, finish: string | null) =>
+				res.write(
+					`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`,
+				);
+			res.on("close", () => {
+				if (!res.writableFinished) gateway.stopped += 1;
+			});
+			chunk({ role: "assistant", content: `Hello from ${model}.` }, null);
+			if (model.endsWith("/endless")) return;
+			chunk({}, "stop");
+			res.end("data: [DONE]\n\n");
+			return;
+		}
 		if (parts[0] === "api" && parts[1] === "machines" && parts.length >= 3) {
 			const machine = machines.get(parts[2] ?? "");
 			if (machine === undefined) {
@@ -1795,6 +1832,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		createBodies,
 		exposures,
 		names,
+		gateway,
 		railway,
 		machines,
 		addMachine,

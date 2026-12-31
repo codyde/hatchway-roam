@@ -116,6 +116,10 @@ export type Hub = {
 	): Promise<ExecAnswer>;
 	/** Opens a tunnel to `port`, waking it; rejects when nothing listens there. */
 	tunnel(box: string, port: number, events: TunnelEvents, context: Context): Promise<Tunnel>;
+	/** The gateway's models for the account, as it answers them (`GET /v1/models`). */
+	models(context: Context): Promise<unknown>;
+	/** The hub's address and the account's token there, for the server's own relay; `undefined`: signed out. */
+	login(): { readonly url: string; readonly token: string } | undefined;
 	/** The account's exposures, from every runner. */
 	exposures(context: Context): Promise<readonly Exposure[]>;
 	/** A public exposure of `port` of `box` under `name`; `key` makes a retry answer the first result. */

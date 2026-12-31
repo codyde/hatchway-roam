@@ -74,3 +74,7 @@ An agent starts a server in its sandbox and forwards its port with Pi Roam's por
 Preview pane shows it beside the conversation. A private preview is a proxy on `127.0.0.1` carried to the sandbox
 through `hub.tunnel`; a public link is a Hatchway exposure made by a person. See `docs/previews.md` for the proxy's
 rules (what it trusts, what it strips) and its limits.
+
+## Hatchway's models
+
+Your Hatchway account's models in the model picker: Global Settings, New here, Model provider, Hatchway. See `docs/gateway.md`.

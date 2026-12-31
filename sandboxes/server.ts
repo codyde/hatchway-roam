@@ -11,10 +11,13 @@ import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { piEnvDaemons } from "@earendil-works/pi-roam/v1/server";
 import { MachineHosts } from "@earendil-works/pi-roam/v1/server/environments";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
+import { ModelDefinitions } from "@earendil-works/pi-roam/v1/server/providers";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { serveCodeStore } from "./code-store.ts";
 import { NewRailwaySandbox, NewSandbox } from "./contract.ts";
 import { doorOf } from "./door.ts";
+import { type FetchCatalog, GATEWAY_DEFINITIONS, serveGateway } from "./gateway.ts";
+import { GatewayRelay } from "./gateway-relay.ts";
 import { type GitHub, github } from "./github.ts";
 import type { Hub } from "./hub.ts";
 import { hubClient } from "./hub-client.ts";
@@ -51,6 +54,9 @@ function hubForServer(): Hub {
 /** Where a test in this process leaves the GitHub the plugin asks instead. */
 const FAKE_GITHUB = Symbol.for("hatchway-roam.fake-github");
 
+/** Where a test in this process leaves the model catalogs the plugin asks instead of pi.dev. */
+const FAKE_CATALOG = Symbol.for("hatchway-roam.fake-catalog");
+
 export default defineFacet((host, self) => {
 	self.contribute(Preferences, [BeforeSandbox]);
 	const hub = hubForServer();
@@ -81,6 +87,16 @@ export default defineFacet((host, self) => {
 	serveConnectedMachine(host);
 	serveSessionSandbox(host);
 	servePreviews(host, { hub, door });
+	const relay = new GatewayRelay(() => hub.login());
+	const fetchCatalog = (globalThis as { [FAKE_CATALOG]?: FetchCatalog })[FAKE_CATALOG];
+	serveGateway(host, { hub, relay, fetchCatalog });
+	self.contribute(ModelDefinitions, [GATEWAY_DEFINITIONS]);
+	contribute(host, sandboxesPlugin.id("gateway-relay"), (object) => {
+		object.open(
+			async () => relay,
+			(opened) => opened.close(),
+		);
+	});
 	// Each connector is its own contributor: the registry keys a contribution by its plugin and object.
 	contribute(host, sandboxesPlugin.id("connector-new"), (object) => {
 		object.contribute(MachineHosts, newSandboxConnector(NewSandbox.name));

@@ -17,9 +17,11 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import { MachineEnvs } from "@earendil-works/pi-roam/v1/worker/environments";
 import { thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
 import { failedEnv, SandboxConnections } from "./connections.ts";
 import {
 	ConnectedMachine,
+	HatchwayModels,
 	NewRailwaySandbox,
 	NewSandbox,
 	type Provider,
@@ -27,6 +29,7 @@ import {
 	Workspace,
 	type WorkspaceThingId,
 } from "./contract.ts";
+import { gatewayProvider } from "./gateway-requests.ts";
 import { SessionSandbox } from "./own.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
@@ -36,6 +39,8 @@ export default defineFacet((host, self) => {
 	thingHarness(self, Sandbox);
 	thingHarness(self, Workspace);
 	thingHarness(self, ConnectedMachine);
+	thingHarness(self, HatchwayModels);
+	self.contribute(ModelProviderCode, [{ kind: HatchwayModels.name, load: async () => gatewayProvider() }]);
 	contribute(host, sandboxesPlugin.id("envs"), (part) => {
 		const session = part.registry(WorkerRuntime).value.session;
 		const connections = part.open(

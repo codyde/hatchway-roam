@@ -6,13 +6,22 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LanIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { ConnectedMachine, DraftId, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
+import {
+	ConnectedMachine,
+	DraftId,
+	HatchwayModels,
+	NewRailwaySandbox,
+	NewSandbox,
+	Sandbox,
+	Workspace,
+} from "./contract.ts";
 import { PreviewPane } from "./contract.web.ts";
 import { DraftView, draftRoute } from "./drafts.tsx";
 import { SandboxFramePart } from "./frame.tsx";
 import { PreviewOpener, PreviewPaneView } from "./preview-pane.tsx";
 import { MakePublicRequest } from "./public-request.ts";
 import "./frame.css";
+import { GATEWAY_READ, GATEWAY_STATUS_READ, GatewayMake, GatewaySettings, GatewayStatus } from "./gateway-settings.tsx";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
 import { CONNECTED_MACHINE_READ, ConnectedMachineSettings } from "./machine-settings.tsx";
 import { messages } from "./messages.ts";
@@ -71,6 +80,15 @@ export default defineFacet((_host, self) => {
 		views: [],
 		configuration: true,
 		settings: { component: WorkspaceSettings, read: WORKSPACE_READ },
+	});
+	thingPage(self, HatchwayModels, {
+		title: messages.message("gatewayKind"),
+		icon: SandboxIcon,
+		views: [],
+		configuration: true,
+		make: { component: GatewayMake },
+		status: { component: GatewayStatus, read: GATEWAY_STATUS_READ },
+		settings: { component: GatewaySettings, read: GATEWAY_READ },
 	});
 	self.contribute(CodingRailSections, [HATCHWAY_SECTION]);
 	self.contribute(CodingRailActions, [START_FROM]);
