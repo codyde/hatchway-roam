@@ -126,10 +126,10 @@ it("the frame appears on New sandbox, goes when the session moves elsewhere, and
 	const sandbox = await ensure(session);
 	const named = await page.things.thing(sandbox);
 	assert.ok(named !== undefined, "the sandbox thing is there");
-	await page.screen.findByText(named.name);
+	await page.screen.findByText(`${named.name} on Hatchway`);
 	assert.equal(
 		document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label"),
-		named.name,
+		`${named.name} on Hatchway`,
 	);
 });
 
@@ -269,7 +269,7 @@ it("a long sandbox name is cut with an ellipsis, the tab staying inside the fiel
 	const sandbox = await ensure(session);
 	const longName = "a-very-long-sandbox-name-".repeat(8);
 	await page.things.rename({ thing: sandbox, name: longName });
-	await page.screen.findByText(longName);
+	await page.screen.findByText(`${longName} on Hatchway`);
 	await settled();
 	const shown = measure();
 	assert.ok(

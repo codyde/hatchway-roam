@@ -31,6 +31,8 @@ const FAKE_GITHUB = Symbol.for("hatchway-roam.fake-github");
 const FRAMED = (label: string) =>
 	`document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label") === "${label}"`;
 
+const LANDED = `/^pi-.+ on Hatchway$/.test(document.querySelector("[data-composer-field]")?.getAttribute("data-hatchway-sandbox-label") ?? "")`;
+
 async function withPage(
 	setup: (fake: Awaited<ReturnType<typeof fakeHub>>) => void,
 	body: (
@@ -155,7 +157,8 @@ it("starts sessions on Hatchway, on a workspace and from a project's menu, and c
 			await browser.click('[data-hatchway-workspace="railgate"]');
 			await browser.wait(FRAMED("railgate"));
 			await sends("Look at the copy");
-			await browser.wait('document.querySelector("[data-composer-field][data-hatchway-sandbox]") !== null');
+			// Landed: the frame has the sandbox's own name.
+			await browser.wait(LANDED);
 			// The frame, whole: nothing of Pi's is drawn over its top.
 			assert.ok(
 				await browser.evaluate<boolean>(
@@ -179,7 +182,12 @@ it("starts sessions on Hatchway, on a workspace and from a project's menu, and c
 			await browser.click("[data-hatchway-start-act]");
 			await browser.wait(`document.querySelector("[data-hatchway-start-from]") === null && ${FRAMED("Hatchway")}`);
 			assert.equal(await sentence(), "Work on Corner Shop in a new Hatchway sandbox");
+			// A sandbox that takes a while: the frame says it is on its way, then that it landed.
+			fake.faults.createDelayMs = 3000;
 			await sends("Look at the shop");
+			await browser.wait(FRAMED("Starting on Hatchway"));
+			await picture("hatchway-starting");
+			await browser.wait(LANDED);
 			const path = await browser.evaluate<string>("location.pathname");
 			assert.ok(path.includes(project), "it lives in the project");
 			const code = await page.server.host.root(

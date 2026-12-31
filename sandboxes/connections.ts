@@ -137,7 +137,7 @@ export function failedEnv(error: unknown): ExecutionEnv {
 		ok: false as const,
 		error: Object.assign(new Error(message), { code: "unknown" as const }),
 	});
-	const base = { id: "hatchway-sandboxes:failed", cwd: "/" };
+	const base = { id: "hatchway-sandboxes:failed", cwd: "/", why: message };
 	return new Proxy(base, {
 		get(target, property) {
 			if (property in target) return (target as Record<PropertyKey, unknown>)[property];

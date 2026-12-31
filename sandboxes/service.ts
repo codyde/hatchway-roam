@@ -530,20 +530,11 @@ class SandboxHub {
 		try {
 			const { folder, commit } = await this.#bringCode(things, session, thing, work, code, ctx);
 			await this.#deps.codes.set({ ...code, folder, commit, done: true }, ctx);
-			const text =
-				`This sandbox started with ${code.repo}, branch ${code.branch} at ${commit.slice(0, 7)}, in ${folder}: what was ` +
-				"on GitHub then. Changes someone left on their own computer are not here. `git push` goes through Hatchway's " +
-				"GitHub access, which may ask the person to allow it: push only when they ask.";
-			await this.#note(session, "Project code", "code", text, ctx);
 			return folder;
 		} catch (error) {
 			if (ctx.abortSignal?.aborted === true) throw error;
 			const why = error instanceof Error ? error.message : String(error);
 			await this.#deps.codes.set({ ...code, error: why, done: true }, ctx);
-			const text =
-				`This sandbox was to start with ${code.repo}, which couldn't be brought here: ${why} It is empty. Say so ` +
-				"before you do anything that needs the code.";
-			await this.#note(session, "Project code", "code", text, ctx);
 			return work;
 		}
 	}

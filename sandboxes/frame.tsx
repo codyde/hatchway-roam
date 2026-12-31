@@ -6,19 +6,22 @@
 
 import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { createPortal, useTargetNames } from "@earendil-works/pi-roam/v1/web";
+import { createPortal, useMessages, useTargetNames, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
+import { messages } from "./messages.ts";
 import { type StartWhere, useStartWhere } from "./start-where.ts";
 
 /** No machine to ask about (none picked yet, or no session): an empty ask. */
 const NONE: readonly ThingId[] = [];
 
-/** What the composer part marks: the tab's icon says it, its words are the name alone. */
+/** What the composer part marks, as the tab's icon says it. */
 type FrameKind = StartWhere["kind"];
+
+const ACTIVITY = ["activity"] as const;
 
 /** Hatchway's own places. */
 const FRAMED: ReadonlyMap<string, FrameKind> = new Map([
@@ -58,6 +61,7 @@ function ConversationFrame({
 	readonly session: SessionId;
 	readonly conversation: ConversationKey | undefined;
 }) {
+	const { t } = useMessages(messages);
 	const location = useConversationLocation(session, conversation);
 	const chosen = location.kind === "ready" ? location.chosen : null;
 	const machine = chosen === null ? undefined : chosen.machine;
@@ -71,7 +75,21 @@ function ConversationFrame({
 	if (named === undefined) return null;
 	// Another plugin's machine is that plugin's to frame.
 	const kind = FRAMED.get(named.kind);
-	return kind === undefined ? null : <FrameMark kind={kind} label={named.name} />;
+	if (kind === undefined) return null;
+	if (named.kind === Sandbox.name) return <FrameMark kind={kind} label={t("frameSandbox", named.name)} />;
+	return kind === "sandbox" ? (
+		<StartingFrame name={named.name} session={session} />
+	) : (
+		<FrameMark kind={kind} label={named.name} />
+	);
+}
+
+/** Around a session still on what it was started on: while its first message is worked on, its sandbox is being made. */
+function StartingFrame({ session, name }: { readonly session: SessionId; readonly name: string }) {
+	const { t } = useMessages(messages);
+	const at = useWorkspace(session, ACTIVITY);
+	const making = at.kind === "ready" && at.held.data.activity.attention === "working";
+	return <FrameMark kind="sandbox" label={making ? t("frameStarting", name) : name} />;
 }
 
 /**

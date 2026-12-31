@@ -19,6 +19,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { Code } from "./code-store.ts";
 import { BoxFacts, ConnectedMachineId, ProjectCode, Provider, SandboxId, WorkspaceThingId } from "./contract.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
@@ -262,6 +263,8 @@ export const SessionSandbox = sandboxesPlugin.remote("session-sandbox", {
 	methods: {
 		ensure: method(obj({ provider: Provider, from: opt(WorkspaceThingId) }), EnsureAnswer),
 		target: method(obj({ machine: str<MachineId>() }), RelayTarget),
+		/** The code the session's sandbox started with, or was to; `null` where none was asked for. */
+		code: method(obj({}), union([Code, nul()])),
 	},
 });
 

@@ -9,6 +9,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { builtInPlugin, ids, type TestHarness, testHarness } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall, withChordHost } from "@earendil-works/pi-roam/v1/worker";
 import { MachineEnvs } from "@earendil-works/pi-roam/v1/worker/environments";
+import { CodeStore } from "../code-store.ts";
 import { NewSandbox } from "../contract.ts";
 import { hubClient } from "../hub-client.ts";
 import { GONE_MESSAGE } from "../own.ts";
@@ -230,6 +231,71 @@ it("runs the agent's bash command on a connected computer's fake home, and again
 		const back = await runBash(h, "echo hatchway-back-ok");
 		assert.equal(back.isError, false, back.text);
 		assert.match(back.text, /hatchway-back-ok/);
+	} finally {
+		await h.close(context);
+	}
+});
+
+/** The section `key` as the model read it at the session's first request, before any tool ran. */
+async function firstSection(h: TestHarness, key: string): Promise<string> {
+	h.respond([fauxAssistantMessage([fauxText("Hello.")])]);
+	assert.equal((await h.ask("Hey, is this working?", context)).status, "done");
+	return h.sections().get(key) ?? "";
+}
+
+it("tells the agent of its sandbox at the very first request, which makes it", async () => {
+	const { h } = await harnessOnNewSandbox("agent thing");
+	try {
+		const where = await firstSection(h, "machine");
+		const row = await sandboxRow(running.server, h.session);
+		assert.ok(row !== null && row.thing !== "", "the first request made it");
+		assert.match(where, new RegExp(`Tools run on ${row.name}, in .*/work`));
+		assert.match(h.sections().get("hatchway-place") ?? "", /Hatchway sandbox of this session's own/);
+	} finally {
+		await h.close(context);
+	}
+});
+
+it("tells the agent at the first request that its code didn't come, and why a sandbox couldn't be started", async () => {
+	const { h } = await harnessOnNewSandbox("agent thing");
+	try {
+		await running.server.host.root(async (ctx) => {
+			const code = {
+				repo: "cody/none-such-here",
+				branch: "main",
+				path: "",
+				folder: "/root/work",
+				commit: "abcdef012",
+			};
+			await (await ctx.get(CodeStore, {})).set(
+				{ session: h.session, ...code, error: "No access.", done: true },
+				ctx,
+			);
+		}, context);
+		assert.match(
+			await firstSection(h, "hatchway-code"),
+			/was to start with cody\/none-such-here, which couldn't be brought here: No access\. It is empty/,
+		);
+	} finally {
+		await h.close(context);
+	}
+	running.fake.faults.offline = true;
+	const { h: other } = await harnessOnNewSandbox("agent thing");
+	try {
+		assert.match(
+			await firstSection(other, "hatchway-place"),
+			/couldn't be started: .+ Commands and files don't work/,
+		);
+	} finally {
+		await other.close(context);
+	}
+});
+
+it("waits for a sandbox slower than Pi's own patience, and tells the agent of it", async () => {
+	running.fake.faults.createDelayMs = 12_000;
+	const { h } = await harnessOnNewSandbox("agent thing");
+	try {
+		assert.match(await firstSection(h, "machine"), /Tools run on pi-/);
 	} finally {
 		await h.close(context);
 	}

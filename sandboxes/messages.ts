@@ -155,6 +155,10 @@ export const messages = sandboxesPlugin.messages({
 		workspaceNewProject: "New project from this workspace",
 		workspaceSite: "This workspace at hatchway.run",
 
+		// The frame around a session's message box.
+		frameSandbox: (name: string) => `${name} on Hatchway`,
+		frameStarting: (place: string) => `Starting on ${place}`,
+
 		// Previews and public links.
 		previewTitle: "Preview",
 		previewPort: (port: number) => `Port ${port}`,

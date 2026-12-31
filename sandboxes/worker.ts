@@ -4,7 +4,7 @@
 // repository folder); Sandbox and ConnectedMachine reach their machine through the server's relay, each entry keeping
 // one pi-env connection per machine for its object's life.
 
-import { contribute, defineFacet, type KindName } from "@earendil-works/pi-roam/v1";
+import { type Context, contribute, defineFacet, type KindName } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
 	Connection,
@@ -16,8 +16,14 @@ import {
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { MachineEnvs } from "@earendil-works/pi-roam/v1/worker/environments";
-import { thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	type HarnessLocation,
+	type HeldThing,
+	SessionHarness,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
 import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
+import { attachedEnv } from "./attached.ts";
 import { failedEnv, SandboxConnections } from "./connections.ts";
 import {
 	ConnectedMachine,
@@ -30,14 +36,12 @@ import {
 	type WorkspaceThingId,
 } from "./contract.ts";
 import { gatewayProvider } from "./gateway-requests.ts";
-import { SessionSandbox } from "./own.ts";
+import { filesOf, SessionSandbox } from "./own.ts";
+import { codeSection, placeSection } from "./place-section.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
 export default defineFacet((host, self) => {
-	thingHarness(self, NewSandbox);
-	thingHarness(self, NewRailwaySandbox);
 	thingHarness(self, Sandbox);
-	thingHarness(self, Workspace);
 	thingHarness(self, ConnectedMachine);
 	thingHarness(self, HatchwayModels);
 	self.contribute(ModelProviderCode, [{ kind: HatchwayModels.name, load: async () => gatewayProvider() }]);
@@ -124,6 +128,42 @@ export default defineFacet((host, self) => {
 		/** New sandbox / Railway sandbox: ensure the session's sandbox at the kind's provider. */
 		const newSandboxEntry = (kind: KindName, provider: Provider) =>
 			sandboxEntry(kind, (_machine, context) => ensureOn(provider, undefined, context));
+		const harness = part.registry(SessionHarness);
+		/** A kind a session is started on answers the first request itself (`attached.ts`). */
+		const starts =
+			(ensure: (machine: MachineId, context: Context) => ReturnType<typeof ensureOn>) =>
+			(things: readonly HeldThing[]) => ({
+				env: async ({ machine }: HarnessLocation, context: Context) => {
+					const held = things.find(({ thing, granted }) => (thing as string) === machine && granted.has("work"));
+					if (held === undefined) return undefined;
+					try {
+						const { sandbox, location } = await ensure(machine as string as MachineId, context);
+						return (
+							(await attachedEnv(() => harness.value, location, context)) ??
+							(await connections.value.env(sandbox, held.workspace, location, context))
+						);
+					} catch (error) {
+						if (context.abortSignal?.aborted === true) throw error;
+						return failedEnv(error);
+					}
+				},
+			});
+		const computers = new Set<string>();
+		const onNew = starts((_machine, context) => ensureOn("hatchway", undefined, context));
+		// Always held (it lives in Global), so its part carries the section on where the agent works.
+		thingHarness(part, NewSandbox, (things) => ({
+			...onNew(things),
+			prompt: [placeSection(computers), codeSection(session, computers)],
+		}));
+		thingHarness(
+			part,
+			NewRailwaySandbox,
+			starts((_machine, context) => ensureOn("railway", undefined, context)),
+		);
+		const onWorkspace = starts((machine, context) =>
+			ensureOn("hatchway", machine as unknown as WorkspaceThingId, context),
+		);
+		thingHarness(part, Workspace, (things) => onWorkspace(things as readonly unknown[] as readonly HeldThing[]));
 		part.contribute(MachineEnvs, [
 			newSandboxEntry(NewSandbox.name, "hatchway"),
 			newSandboxEntry(NewRailwaySandbox.name, "railway"),
@@ -153,6 +193,7 @@ export default defineFacet((host, self) => {
 				kind: ConnectedMachine.name,
 				env: async (machine, workspace, location, context) => {
 					try {
+						computers.add(filesOf(machine));
 						return await connections.value.env(machine, workspace, location, context);
 					} catch (error) {
 						if (context.abortSignal?.aborted === true) throw error;

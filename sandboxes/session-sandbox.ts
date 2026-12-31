@@ -14,6 +14,7 @@ import {
 	type Watchable,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, Gives, givesTo } from "@earendil-works/pi-roam/v1/server";
+import { CodeStore } from "./code-store.ts";
 import { messages } from "./messages.ts";
 import { SandboxHolder, SandboxService, SessionSandbox } from "./own.ts";
 import { works } from "./works.ts";
@@ -29,10 +30,12 @@ export function serveSessionSandbox(host: FacetHost<PiRoamPrincipal>): void {
 		SessionSandbox,
 		({ session }, _principal, _admitted, self) => {
 			const service = self.get(SandboxService, {});
+			const codes = self.get(CodeStore, {});
 			return {
 				ensure: ({ provider, from }, ctx) => service.ensure({ session, provider, from }, ctx),
 				target: ({ machine }, ctx) =>
 					service.target({ machine, holder: { kind: "agent", workspace: session, session } }, ctx),
+				code: (_args, ctx) => codes.get({ session }, ctx),
 			};
 		},
 		{ admit: admitOwnWorker },

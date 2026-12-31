@@ -18,7 +18,6 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { CodeStore } from "../code-store.ts";
 import type { GitHub } from "../github.ts";
 import { SandboxService } from "../own.ts";
@@ -100,11 +99,6 @@ const ensure = (of: SessionId) =>
 const codeOf = (of: SessionId) => root(async (ctx) => (await ctx.get(CodeStore, {})).get({ session: of }, ctx));
 const look = (workspace: WorkspaceId) =>
 	root(async (ctx) => (await ctx.get(SandboxService, {})).look({ workspace }, ctx));
-const notes = async (of: SessionId): Promise<string[]> => {
-	const store = await thingsStore(running.server.host, context);
-	return (await store.placesIn(of, context)).map(({ name }) => name);
-};
-
 it("says what of a project comes along and what stays", async () => {
 	assert.equal((await look(await project("Local"))).problem, "github");
 	onGitHub("cody/looked");
@@ -138,7 +132,6 @@ it("starts a session of a project in its code, on its branch, able to go on from
 	assert.equal(inside("status", "--porcelain"), "", "nothing of ours is left in it");
 	assert.equal(existsSync(join(at, "..", "..", "shop", ".git")), true);
 	assert.equal((await codeOf(of))?.commit, git("rev-parse", "HEAD"));
-	assert.ok((await notes(of)).includes("Project code"));
 	// Asked again, as every later command does: the same place, nothing brought twice.
 	assert.equal((await ensure(of)).folder, at);
 });
@@ -157,6 +150,5 @@ it("starts empty without code to bring, and says why when it can't come", async 
 	bundles.delete("cody/lost");
 	assert.match((await ensure(lost)).folder, /\/work$/);
 	assert.match((await codeOf(lost))?.error ?? "", /no such repository/);
-	assert.ok((await notes(lost)).includes("Project code"));
 	assert.match((await ensure(lost)).folder, /\/work$/);
 });
