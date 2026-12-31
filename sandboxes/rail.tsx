@@ -29,6 +29,7 @@ import {
 	type WorkspaceThingId,
 } from "./contract.ts";
 import { draftRoute } from "./drafts.tsx";
+import { FleetSection } from "./fleet.tsx";
 import { SandboxIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
 import { NEW_RAILWAY_READ, NEW_SANDBOX_READ } from "./new-sandbox-settings.tsx";
@@ -175,6 +176,7 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 					))}
 				</>
 			)}
+			<FleetSection root={root} />
 			{project === undefined || starts.kind !== "ready" ? null : (
 				<StartFrom
 					held={starts.held}

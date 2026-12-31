@@ -54,7 +54,7 @@
 .note {
 	margin: 0;
 	padding: 4px 8px;
-	padding-inline-start: calc(6px + 20px);
+	padding-inline-start: calc(6px + var(--depth, 1) * 20px);
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }

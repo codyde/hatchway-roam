@@ -1,4 +1,4 @@
-// The sidebar's Fleet: every sandbox of the Hatchway account and its connected computers, each with its state. Closed it
+// Fleet, under the sidebar's Hatchway group: every sandbox of the Hatchway account and its connected computers, each with its state. Closed it
 // is one line with how many there are. Those running or with a session here are listed first; the ones asleep are a
 // fold of their own, for there can be many. A press opens the session working on a sandbox, else what can be done with
 // it. For Pi's owners: anyone else's page has no such group.
@@ -24,7 +24,6 @@ import {
 	useThing,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
-import type { CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import {
 	ConnectedMachine,
@@ -38,7 +37,6 @@ import { draftRoute } from "./drafts.tsx";
 import styles from "./fleet.module.css";
 import { messages } from "./messages.ts";
 import { NEW_SANDBOX_READ } from "./new-sandbox-settings.tsx";
-import { sandboxesPlugin } from "./plugin.ts";
 import rail from "./rail.module.css";
 import { useKindNames } from "./start-where.ts";
 
@@ -52,7 +50,8 @@ const PLACE = [] as const;
 
 const depth = (of: number): CSSProperties => ({ "--depth": of }) as CSSProperties;
 
-function FleetSection({ root }: { readonly root: WorkspaceId }) {
+/** Fleet, in the Hatchway group (`rail.tsx`). */
+export function FleetSection({ root }: { readonly root: WorkspaceId }) {
 	const hold = useHeld(Fleet, {}, READ);
 	if (hold.kind !== "ready") return null;
 	return <FleetGroup held={hold.held} root={root} />;
@@ -73,24 +72,30 @@ function FleetGroup({ root, held }: { readonly root: WorkspaceId; readonly held:
 		<SandboxRow held={held} item={item} key={item.box} onDelete={() => setDeleting(item)} />
 	);
 	return (
-		<nav aria-label={t("fleetTitle")} data-hatchway-fleet={open ? "open" : "folded"}>
+		<div data-hatchway-fleet={open ? "open" : "folded"}>
 			<Fold count={items.length + computers.length} icon={<LayersIcon size={18} />} onToggle={setOpen} open={open}>
 				{t("fleetTitle")}
 			</Fold>
 			{!open ? null : (
 				<>
-					<p className={rail.note}>{t("fleetSandboxes")}</p>
+					<p className={rail.note} style={depth(2)}>
+						{t("fleetSandboxes")}
+					</p>
 					{asked === "waiting" ? <p className={styles.said}>{t("fleetWaiting")}</p> : null}
 					{asked === "failed" ? <p className={styles.said}>{t("fleetStale")}</p> : null}
 					{asked === "ok" && items.length === 0 ? <p className={styles.said}>{t("fleetEmpty")}</p> : null}
 					{awake.map(row)}
 					{rest.length === 0 ? null : (
-						<Fold at={1} count={rest.length} data="asleep" onToggle={setAsleep} open={asleep}>
+						<Fold at={2} count={rest.length} data="asleep" onToggle={setAsleep} open={asleep}>
 							{t("fleetAsleep")}
 						</Fold>
 					)}
 					{asleep ? rest.map(row) : null}
-					{computers.length === 0 ? null : <p className={rail.note}>{t("fleetComputers")}</p>}
+					{computers.length === 0 ? null : (
+						<p className={rail.note} style={depth(2)}>
+							{t("fleetComputers")}
+						</p>
+					)}
 					{computers.map(([id, name]) => (
 						<ComputerRow id={id as ConnectedMachineId} key={id} name={name} onStart={startOn} root={root} />
 					))}
@@ -109,7 +114,7 @@ function FleetGroup({ root, held }: { readonly root: WorkspaceId; readonly held:
 					title={t("fleetDeleteTitle", deleting.name)}
 				/>
 			)}
-		</nav>
+		</div>
 	);
 }
 
@@ -122,7 +127,7 @@ function Fold({
 	onToggle,
 	count,
 	icon,
-	at = 0,
+	at = 1,
 	data = "all",
 	children,
 }: {
@@ -181,7 +186,7 @@ function Row({
 				<button
 					className={rail.row}
 					onClick={onPress ?? ((event) => popup.onOpenChange(true, { event: event.nativeEvent }))}
-					style={depth(1)}
+					style={depth(2)}
 					title={title}
 					type="button"
 				>
@@ -365,11 +370,3 @@ function useStartOn(root: WorkspaceId): ((machine: string) => void) | undefined 
 			{ kind: "piece", piece: draftRoute.format({ place: root, machine: machine as MachineId, code: false }) },
 		);
 }
-
-export const FLEET_SECTION: CodingRailSection = {
-	slot: "body",
-	part: sandboxesPlugin.id("fleet"),
-	// Right under the Hatchway group.
-	order: 32,
-	component: FleetSection,
-};
