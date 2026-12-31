@@ -17,7 +17,7 @@ export function serveStarts(host: FacetHost<PiRoamPrincipal>): void {
 			const service = self.get(SandboxService, {});
 			return {
 				look: ({ workspace }, ctx) => service.look({ workspace }, ctx),
-				startFrom: async ({ workspace, provider, code }, ctx) => {
+				startFrom: async ({ workspace, provider, code, model }, ctx) => {
 					// Refuses a place that is no project before a session is made there.
 					const looked = await service.look({ workspace }, ctx);
 					if (code && looked.problem !== "none")
@@ -31,7 +31,7 @@ export function serveStarts(host: FacetHost<PiRoamPrincipal>): void {
 						{
 							workspace,
 							name: looked.name,
-							input: { location: { kind: "scratch", machine }, nameFromFirstMessage: true },
+							input: { model, location: { kind: "scratch", machine }, nameFromFirstMessage: true },
 							by: { kind: "person", person },
 						},
 						ctx,

@@ -13,6 +13,8 @@
 /* The field: the page's face, so the words stand on a clean ground; the tint inside, the tinted border, a soft glow outside, and a faint light along its inside edge. */
 /* `:root` three times: a look's own rules for the start screen's field must not win over the frame. */
 :root:root:root [data-composer-field][data-hatchway-sandbox] {
+	/* Over the fade Pi draws above a session's message box, down to its edge (`.dockLine`, at 3). */
+	z-index: 4;
 	border-color: color-mix(in srgb, var(--semantic-color-border-information) 55%, transparent);
 	background: var(--semantic-color-background-canvas);
 	box-shadow:

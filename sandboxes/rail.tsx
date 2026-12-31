@@ -1,18 +1,15 @@
 // The sidebar's Hatchway group: a new sandbox session one press away, the same on the person's own Railway account where
-// it is linked, the account's workspaces, each starting a session on a copy of it, and its connected computers. Starting changes nobody's
-// default: the session alone is made there. A Pi project's menu opens the dialog drawn here (`start-from.tsx`).
+// it is linked, the account's workspaces, each starting a session on a copy of it, and its connected computers. Each opens
+// a start screen (`drafts.tsx`): the session is made at its first message, and nobody's default changes. A Pi project's menu opens the dialog drawn here (`start-from.tsx`).
 
-import { bool, type KindName, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { bool, type KindName, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	AddIcon,
 	ChevronRightIcon,
-	ErrorLine,
 	KeyboardArrowDownIcon,
 	plugin,
-	useAction,
 	useHeld,
 	useLinks,
 	useMessages,
@@ -21,7 +18,7 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import type { CodingRailSection, RailAction } from "@earendil-works/pi-roam/v1/web/coding";
-import { type CSSProperties, type ReactNode, useEffect, useSyncExternalStore } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import {
 	ConnectedMachine,
 	type ConnectedMachineId,
@@ -33,6 +30,7 @@ import {
 	Workspace,
 	type WorkspaceThingId,
 } from "./contract.ts";
+import { draftRoute } from "./drafts.tsx";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
 import { NEW_RAILWAY_READ, NEW_SANDBOX_READ } from "./new-sandbox-settings.tsx";
@@ -46,7 +44,7 @@ const Open = plugin("hatchway-sandboxes").pageSlot<boolean>("rail", {
 	stored: { version: 1, schema: bool() },
 });
 
-const WORKSPACE_ROW = ["repo", "repoDir", "phase", "ready", "error", "step"] as const;
+const WORKSPACE_ROW = ["repo", "phase", "ready", "error", "step"] as const;
 const COMPUTER_ROW = ["online"] as const;
 const PLACE = [] as const;
 const NOTHING = [] as const;
@@ -80,15 +78,12 @@ export const START_FROM: RailAction = {
 	run: async (row) => ask({ project: row.workspace }),
 };
 
-type StartAt = { readonly machine: MachineId; readonly folder?: string };
-
 function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const [open, setOpen] = usePageSlot(Open, "all");
 	const place = useWorkspace(root, PLACE);
 	const make = place.kind === "ready" ? place.held.can.make : undefined;
-	const making = useAction(place.kind === "ready" ? place.held : undefined);
 	const [hatchway] = useKindNames(root, NewSandbox).keys();
 	const [railway] = useKindNames(root, NewRailwaySandbox).keys();
 	const workspaces = useKindNames(root, Workspace);
@@ -104,19 +99,27 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 		ask({ may });
 		return () => ask({ may: false, project: undefined });
 	}, [may]);
+	// The rail lists the Hatchway machine among Global's things, for its start screen; this group is its row. A sheet of
+	// the script's own: the page's policy takes no inline style.
+	useLayoutEffect(() => {
+		if (hatchway === undefined) return;
+		const row = `[data-coding-thing="${CSS.escape(hatchway)}"]`;
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(`li:has(${row}):not(:has(li ${row})) { display: none; }`);
+		document.adoptedStyleSheets.push(sheet);
+		return () => {
+			document.adoptedStyleSheets = document.adoptedStyleSheets.filter((each) => each !== sheet);
+		};
+	}, [hatchway]);
 	// Not let in on it here, or not known yet.
 	if (hatchway === undefined || account === undefined) return null;
-	const start = async ({ machine, folder }: StartAt): Promise<void> => {
-		if (make?.makeWorkspace === undefined) return;
-		const location =
-			folder === undefined ? { kind: "scratch", machine } : { kind: "folder", location: { machine, folder } };
-		const made = await making.run((ctx) =>
-			make.makeWorkspace(
-				{ kind: SessionWorkspace.name, name: t("newSession"), input: { location, nameFromFirstMessage: true } },
-				ctx,
-			),
+	/** Opens the start screen of a session there: it is made at its first message. */
+	const start = (machine: string, project?: WorkspaceId, code = false): void => {
+		const draft = { place: project ?? root, machine: machine as MachineId, code };
+		links.open(
+			{ kind: "thing", workspace: root, thing: hatchway as ThingId },
+			{ kind: "piece", piece: draftRoute.format(draft) },
 		);
-		if (made.kind === "done") links.open({ kind: "workspace", workspace: made.value.workspace as WorkspaceId });
 	};
 	const usable = account !== null && make?.makeWorkspace !== undefined;
 	return (
@@ -129,24 +132,15 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 				<span className={styles.lead}>{open ? <KeyboardArrowDownIcon /> : <ChevronRightIcon />}</span>
 			</button>
 			{!usable ? null : (
-				<StartRow
-					data-hatchway-start="hatchway"
-					disabled={making.pending}
-					onStart={() => void start({ machine: hatchway as MachineId })}
-				>
+				<StartRow data-hatchway-start="hatchway" onStart={() => start(hatchway)}>
 					{t("railNew")}
 				</StartRow>
 			)}
 			{!usable || !open || railway === undefined || railwayAccount === null ? null : (
-				<StartRow
-					data-hatchway-start="railway"
-					disabled={making.pending}
-					onStart={() => void start({ machine: railway as MachineId })}
-				>
+				<StartRow data-hatchway-start="railway" onStart={() => start(railway)}>
 					{t("railNewOnRailway")}
 				</StartRow>
 			)}
-			<ErrorLine text={making.error} />
 			{!open ? null : account === null ? (
 				<p className={styles.note} data-hatchway-rail-signed-out="">
 					{t("railSignedOut")}
@@ -158,9 +152,9 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 						<WorkspaceRow
 							id={id as WorkspaceThingId}
 							key={id}
-							may={usable && !making.pending}
+							may={usable}
 							name={name}
-							onStart={(folder) => void start({ machine: id as MachineId, folder })}
+							onStart={() => start(id)}
 							place={root}
 						/>
 					))}
@@ -169,9 +163,9 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 						<ComputerRow
 							id={id as ConnectedMachineId}
 							key={id}
-							may={usable && !making.pending}
+							may={usable}
 							name={name}
-							onStart={() => void start({ machine: id as MachineId })}
+							onStart={() => start(id)}
 							place={root}
 						/>
 					))}
@@ -183,6 +177,10 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 					key={project}
 					offersRailway={railwayAccount !== null}
 					onClose={() => ask({ project: undefined })}
+					onStart={(provider, code) => {
+						ask({ project: undefined });
+						start(provider === "railway" && railway !== undefined ? railway : hatchway, project, code);
+					}}
 					workspace={project}
 				/>
 			)}
@@ -194,17 +192,15 @@ const byName = (names: ReadonlyMap<string, string>) => [...names].toSorted((a, b
 
 function StartRow({
 	children,
-	disabled,
 	onStart,
 	...data
 }: {
 	readonly children: ReactNode;
-	readonly disabled: boolean;
 	readonly onStart: () => void;
 	readonly "data-hatchway-start": string;
 }) {
 	return (
-		<button {...data} className={styles.row} disabled={disabled} onClick={onStart} style={depth(1)} type="button">
+		<button {...data} className={styles.row} onClick={onStart} style={depth(1)} type="button">
 			<span className={styles.lead}>
 				<AddIcon />
 			</span>
@@ -225,12 +221,12 @@ function WorkspaceRow({
 	readonly id: WorkspaceThingId;
 	readonly name: string;
 	readonly may: boolean;
-	readonly onStart: (folder: string) => void;
+	readonly onStart: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const hold = useThing(Workspace, place, id, WORKSPACE_ROW);
 	if (hold.kind !== "ready") return null;
-	const { repo, repoDir, phase, ready, error, step } = hold.held.data;
+	const { repo, phase, ready, error, step } = hold.held.data;
 	const why =
 		ready && phase !== "deleting"
 			? ""
@@ -245,7 +241,7 @@ function WorkspaceRow({
 			className={styles.row}
 			data-hatchway-workspace={name}
 			disabled={!usable}
-			onClick={() => onStart(repoDir)}
+			onClick={onStart}
 			style={depth(1)}
 			title={why === "" ? t("railStartFrom", name) : why}
 			type="button"

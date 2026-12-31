@@ -4,8 +4,9 @@ Pi Roam's own location picker is the one place that lists every machine, whoever
 machines to it and nothing around it: no menu of its own beside Send, so Hatchway never decides how another provider's
 sandboxes are shown, and works the same whether or not another is installed.
 
-- **The sidebar's group** (`rail.tsx`) starts sessions in one press through the workspace's own make, as the person. The
-  location goes with the session alone: the place's Session defaults stay as they are.
+- **The sidebar's group** (`rail.tsx`) opens a start screen of this plugin's own (`drafts.tsx`, `new-session.tsx`): Pi's
+  can't be opened with a machine already chosen. The session is made at its first message, through the workspace's own
+  make, as the person. The location goes with it alone: the place's Session defaults stay as they are.
 - **Names** are the machines' own: "Hatchway" and "Hatchway on Railway", so what one works through comes first. Things
   still named by an earlier version are renamed once; a name a person gave stays.
 - **The frame** (`frame.tsx`) is drawn for this plugin's machines only, its words the place's name alone. On a start

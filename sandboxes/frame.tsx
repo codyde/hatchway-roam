@@ -9,7 +9,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { createPortal, useTargetNames } from "@earendil-works/pi-roam/v1/web";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { MachineIcon, SandboxIcon } from "./icon.tsx";
 import { type StartWhere, useStartWhere } from "./start-where.ts";
@@ -29,9 +29,18 @@ const FRAMED: ReadonlyMap<string, FrameKind> = new Map([
 	[ConnectedMachine.name, "machine"],
 ]);
 
+/** The place a start screen of ours around the message box is for; none in any other. */
+export const DraftedAt = createContext<StartWhere | undefined>(undefined);
+
 /** The composer part: inside a session, its shown conversation's frame when that works on a sandbox or machine. */
 export function SandboxFramePart({ where }: ComposerButtonProps) {
-	if (where.session === undefined) return <StartFrame workspace={where.workspace} />;
+	const drafted = useContext(DraftedAt);
+	if (where.session === undefined)
+		return drafted === undefined ? (
+			<StartFrame workspace={where.workspace} />
+		) : (
+			<FrameMark kind={drafted.kind} label={drafted.name} />
+		);
 	return <ConversationFrame conversation={where.conversation} session={where.session} />;
 }
 

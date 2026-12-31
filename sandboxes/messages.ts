@@ -24,6 +24,19 @@ export const messages = sandboxesPlugin.messages({
 		railStartOn: (name: string) => `New session on ${name}`,
 		railSignedOut: "Not signed in to Hatchway",
 		newSession: "New session",
+		// The start screen of a session here.
+		draftQuestion: "What do you want to do?",
+		draftClosed: "The start screen closed before this message was sent.",
+		draftOwners: "Only this Pi's owners start a project's session here.",
+		draftNoModel: "Choose a model first.",
+		draftNew: (project: string) =>
+			project === "" ? "Work in a new Hatchway sandbox" : `Work on ${project} in a new Hatchway sandbox`,
+		draftRailway: (project: string) =>
+			project === ""
+				? "Work in a new Hatchway sandbox on your Railway account"
+				: `Work on ${project} in a new Hatchway sandbox on your Railway account`,
+		draftWorkspace: (name: string) => `Work on a copy of ${name}`,
+		draftComputer: (name: string) => `Work on ${name}, in a new folder`,
 		startFrom: "New session on Hatchway",
 		startTitle: (name: string) => `Work on ${name} in a Hatchway sandbox`,
 		startLooking: "Looking at the project's code",
@@ -48,7 +61,7 @@ export const messages = sandboxesPlugin.messages({
 		startNoGitHub: "Its repository isn't on GitHub, so the sandbox starts empty.",
 		startNoAccess: (repo: string) =>
 			`This Mac's GitHub login can't read ${repo}, so the sandbox starts empty. Run \`gh auth login\` in a terminal to change that.`,
-		startAct: "Start session",
+		startAct: "Continue",
 
 		// New sandbox's and Railway sandbox's Settings.
 		newAbout: "A session you start here gets a sandbox of its own at its first message.",

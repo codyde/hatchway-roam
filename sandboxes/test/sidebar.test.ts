@@ -11,7 +11,15 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { openPage, owner, targetPath, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	openPage,
+	owner,
+	TEST_MODEL_PROVIDER,
+	targetPath,
+	testModelProvider,
+	thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
 import { CodeStore } from "../code-store.ts";
 import type { GitHub } from "../github.ts";
 import { MachineSync } from "../own.ts";
@@ -37,7 +45,7 @@ async function withPage(
 	const before = process.env.HATCHWAY_ROAM_CONFIG;
 	process.env.HATCHWAY_ROAM_CONFIG = fake.config;
 	const viewport = { width: 1280, height: 800, phone: false };
-	const page = await openPage({ plugins: [ROOT], as: owner, viewport }, context);
+	const page = await openPage({ plugins: [ROOT, TEST_MODEL_PROVIDER], as: owner, viewport }, context);
 	try {
 		await body(page, fake, async (name) => {
 			const shots = process.env.HATCHWAY_SHOTS;
@@ -95,8 +103,36 @@ it("starts sessions on Hatchway, on a workspace and from a project's menu, and c
 			await page.open(targetPath([store.pi, project], { kind: "workspace", workspace: project }));
 			await seen('[data-hatchway-start="hatchway"]');
 			assert.equal(await browser.evaluate('document.querySelector("[data-hatchway-where]")'), null);
+			const me = await owner(page.server, context);
+			await testModelProvider(page.server, { workspace: store.pi, by: me, script: ["One.", "Two."] }, context);
+			const sessions = async (): Promise<number> =>
+				[...(await store.children(store.pi, context)), ...(await store.children(project, context))].filter(
+					({ kind }) => kind === SessionWorkspace.name,
+				).length;
+			/** Sends from the start screen shown: the session is made then, and not before. */
+			const sends = async (words: string): Promise<void> => {
+				const made = await sessions();
+				await browser.type("[data-hatchway-new-session] [data-composer-field] [contenteditable]", words);
+				assert.equal(await sessions(), made);
+				await browser.enter();
+				await browser.wait('document.querySelector("[data-hatchway-new-session]") === null');
+				await browser.wait(`document.body.textContent.includes(${JSON.stringify(words)})`);
+				assert.equal(await sessions(), made + 1);
+			};
+			const sentence = () => browser.text("[data-hatchway-new-sentence]");
+
 			await browser.click('[data-hatchway-start="hatchway"]');
 			await browser.wait(FRAMED("Hatchway"));
+			assert.equal(await sentence(), "Work in a new Hatchway sandbox");
+			assert.equal(
+				await browser.evaluate(
+					`[...document.querySelectorAll("[data-coding-thing]")].filter((row) => row.closest("li").offsetHeight > 0).length`,
+				),
+				0,
+				"Hatchway isn't listed a second time",
+			);
+			await picture("hatchway-draft");
+			assert.equal(await sessions(), 0);
 
 			await browser.click("[data-hatchway-rail] > button");
 			await seen('[data-hatchway-start="railway"]');
@@ -110,8 +146,23 @@ it("starts sessions on Hatchway, on a workspace and from a project's menu, and c
 			await browser.wait(FRAMED("Hatchway on Railway"));
 			await browser.click('[data-hatchway-workspace="railgate"]');
 			await browser.wait(FRAMED("railgate"));
+			assert.equal(await sentence(), "Work on a copy of railgate");
 			await browser.click('[data-hatchway-computer="m1-pro"]');
 			await browser.wait(FRAMED("m1-pro"));
+			assert.equal(await sentence(), "Work on m1-pro, in a new folder");
+			assert.equal(await sessions(), 0, "looking around makes no session");
+			assert.equal(fake.counts.creates + fake.counts.workspaceSandboxes, 0, "nor a sandbox");
+			await browser.click('[data-hatchway-workspace="railgate"]');
+			await browser.wait(FRAMED("railgate"));
+			await sends("Look at the copy");
+			await browser.wait('document.querySelector("[data-composer-field][data-hatchway-sandbox]") !== null');
+			// The frame, whole: nothing of Pi's is drawn over its top.
+			assert.ok(
+				await browser.evaluate<boolean>(
+					'Number(getComputedStyle(document.querySelector("[data-composer-field]")).zIndex) > 3',
+				),
+			);
+			await picture("hatchway-sent");
 
 			// The project's own menu, and the dialog that says what comes along.
 			await browser.evaluate(`(() => {
@@ -127,6 +178,8 @@ it("starts sessions on Hatchway, on a workspace and from a project's menu, and c
 			await picture("hatchway-start-from");
 			await browser.click("[data-hatchway-start-act]");
 			await browser.wait(`document.querySelector("[data-hatchway-start-from]") === null && ${FRAMED("Hatchway")}`);
+			assert.equal(await sentence(), "Work on Corner Shop in a new Hatchway sandbox");
+			await sends("Look at the shop");
 			const path = await browser.evaluate<string>("location.pathname");
 			assert.ok(path.includes(project), "it lives in the project");
 			const code = await page.server.host.root(
@@ -135,7 +188,6 @@ it("starts sessions on Hatchway, on a workspace and from a project's menu, and c
 			);
 			assert.equal(code?.repo, "cody/corner-shop");
 			assert.deepEqual(await defaults(), before, "where new sessions start is untouched");
-			assert.equal(fake.counts.creates + fake.counts.workspaceSandboxes, 0, "nothing is made before a message");
 			assert.deepEqual(browser.errors, []);
 		});
 	} finally {

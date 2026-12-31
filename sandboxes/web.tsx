@@ -6,8 +6,9 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LanIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { ConnectedMachine, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
+import { ConnectedMachine, DraftId, NewRailwaySandbox, NewSandbox, Sandbox, Workspace } from "./contract.ts";
 import { PreviewPane } from "./contract.web.ts";
+import { DraftView, draftRoute } from "./drafts.tsx";
 import { SandboxFramePart } from "./frame.tsx";
 import { PreviewOpener, PreviewPaneView } from "./preview-pane.tsx";
 import { MakePublicRequest } from "./public-request.ts";
@@ -30,7 +31,16 @@ export default defineFacet((_host, self) => {
 	thingPage(self, NewSandbox, {
 		title: messages.message("newKind"),
 		icon: SandboxIcon,
-		views: [],
+		views: [
+			{
+				id: DraftId,
+				title: messages.message("newSession"),
+				area: "main",
+				component: DraftView,
+				read: [],
+				route: draftRoute,
+			},
+		],
 		configuration: true,
 		settings: { component: NewSandboxSettings, read: NEW_SANDBOX_READ },
 	});

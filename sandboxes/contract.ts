@@ -18,6 +18,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Machine } from "@earendil-works/pi-roam/v1/environments";
+import { ModelChoiceOrNull } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { sandboxesPlugin } from "./plugin.ts";
 
@@ -181,6 +182,9 @@ export const Workspace = sandboxesPlugin.thing("workspace", {
 export type WorkspaceThingId = IdOf<typeof Workspace>;
 export const WorkspaceThingId = str<WorkspaceThingId>();
 
+/** The Hatchway machine's one view: the start screen of a session at one of Hatchway's places. */
+export const DraftId = sandboxesPlugin.view("new-session");
+
 /** What of a Pi project's folder can start in a sandbox, and what stays behind. */
 export const ProjectCode = obj({
 	name: str(),
@@ -210,6 +214,9 @@ export const Starts = sandboxesPlugin.remote("starts", {
 	methods: {
 		look: method(obj({ workspace: WorkspaceId }), ProjectCode),
 		/** Starts a session in the project at `provider`, with its code or empty; the session's workspace. */
-		startFrom: method(obj({ workspace: WorkspaceId, provider: Provider, code: bool() }), WorkspaceId),
+		startFrom: method(
+			obj({ workspace: WorkspaceId, provider: Provider, code: bool(), model: ModelChoiceOrNull }),
+			WorkspaceId,
+		),
 	},
 });

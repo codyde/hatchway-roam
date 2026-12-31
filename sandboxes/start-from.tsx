@@ -12,7 +12,6 @@ import {
 	SheetFrame,
 	SwitchRow,
 	useAction,
-	useLinks,
 	useMessages,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
@@ -26,16 +25,16 @@ export function StartFrom({
 	workspace,
 	offersRailway,
 	onClose,
+	onStart,
 }: {
 	readonly held: Held<typeof Starts, readonly []>;
 	readonly workspace: WorkspaceId;
 	readonly offersRailway: boolean;
 	readonly onClose: () => void;
+	readonly onStart: (provider: Provider, code: boolean) => void;
 }) {
 	const { t } = useMessages(messages);
-	const links = useLinks();
 	const looking = useAction(held);
-	const starting = useAction(held);
 	const [code, setCode] = useState<ProjectCode>();
 	const [bring, setBring] = useState(true);
 	const [provider, setProvider] = useState<Provider>("hatchway");
@@ -47,12 +46,6 @@ export function StartFrom({
 		});
 	}, [plain, workspace, overlap]);
 	const has = code?.problem === "none";
-	const start = async (): Promise<void> => {
-		const made = await starting.run((ctx) => plain.startFrom({ workspace, provider, code: has && bring }, ctx));
-		if (made.kind !== "done") return;
-		onClose();
-		links.open({ kind: "workspace", workspace: made.value });
-	};
 	return (
 		<SheetFrame onClose={onClose} title={code === undefined ? t("startFrom") : t("startTitle", code.name)}>
 			{code === undefined ? (
@@ -82,13 +75,11 @@ export function StartFrom({
 						<Button
 							data-hatchway-start-act=""
 							hierarchy="primary"
-							onClick={() => void start()}
-							pending={starting.pending}
+							onClick={() => onStart(provider, has && bring)}
 						>
 							{t("startAct")}
 						</Button>
 					</div>
-					<ErrorLine text={starting.error} />
 				</Stack>
 			)}
 		</SheetFrame>

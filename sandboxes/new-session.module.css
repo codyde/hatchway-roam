@@ -1,0 +1,49 @@
+/* The start screen of a session in a sandbox, placed as Pi's own (`plugins/coding/coding.module.css`, `.startScreen` and
+ * `.startPlace`): the field's middle about 40% down, what grows in it growing downwards. */
+
+.screen {
+	box-sizing: border-box;
+	block-size: 100%;
+	container-type: size;
+	padding-block: var(--semantic-dimension-space-padding-x-large);
+}
+
+@media not ((pointer: coarse) and (not (any-pointer: fine))) {
+	.place {
+		/* The block from its top to the field's middle: the mark, the question, the sentence and their gaps. */
+		padding-block-start: max(var(--semantic-dimension-space-padding-xxx-large), 40cqb - 13rem);
+	}
+}
+
+.block {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-medium);
+}
+
+.head {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	text-align: center;
+}
+
+.sentence {
+	margin-block-start: var(--semantic-dimension-space-gap-large);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The sign-in asked for once a send found no model; gone while it draws nothing. */
+.login {
+	margin-inline: calc(-1 * var(--transcript-composer-hang-inset, 0px));
+	padding: var(--semantic-dimension-space-padding-large);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.login:empty {
+	display: none;
+}

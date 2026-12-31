@@ -18,7 +18,8 @@ Pi's own location page lists all of them too, with every other machine this Pi k
 menu, **Change folder** beside a project, or **No project** in the start screen's sentence. Hatchway chosen there inside a project whose folder is on this Mac starts with its code.
 **Use for new sessions** in each one's Settings makes it a place's default.
 
-The sandbox is made at the session's first message and never before. While a session works at one of these places, its
+Each opens a start screen. Nothing is made before you send: the session is made at its first message, and the sandbox with
+it. While a session works at one of these places, its
 message box has a frame with the place's name.
 
 A project's code comes from GitHub, fetched with this Mac's `gh` login and handed to the sandbox, which never gets the
