@@ -1,0 +1,80 @@
+/* Fleet's own on top of the Hatchway group's rows (`rail.module.css`). */
+
+.line {
+	position: relative;
+}
+
+.count {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* The menu takes the place of the row's last words while the row is pointed at. */
+.more {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 4px;
+	margin-block: auto;
+	opacity: 0;
+}
+
+.line:is(:hover, :focus-within) .more,
+.more[data-popup-open] {
+	opacity: 1;
+}
+
+.line:is(:hover, :focus-within, :has([data-popup-open])) button:first-child > :last-child {
+	visibility: hidden;
+}
+
+/* A touch screen points at nothing: the menu is always there, beside the words. */
+@media (hover: none) {
+	.more {
+		opacity: 1;
+	}
+
+	.line button:first-child {
+		padding-inline-end: 40px;
+	}
+
+	.line:is(:hover, :focus-within, :has([data-popup-open])) button:first-child > :last-child {
+		visibility: visible;
+	}
+}
+
+.dot {
+	inline-size: 8px;
+	block-size: 8px;
+	box-sizing: border-box;
+	border: 1.5px solid var(--semantic-color-text-secondary);
+	border-radius: 50%;
+}
+
+.dot[data-state="on"] {
+	border-color: var(--semantic-color-text-positive);
+	background: var(--semantic-color-text-positive);
+}
+
+.dot[data-state="asleep"] {
+	background: linear-gradient(90deg, var(--semantic-color-text-secondary) 50%, transparent 50%);
+}
+
+.said,
+.about {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.said {
+	padding: 4px 8px;
+	padding-inline-start: 52px;
+}
+
+.about {
+	max-inline-size: 18rem;
+	padding: 6px 10px;
+}

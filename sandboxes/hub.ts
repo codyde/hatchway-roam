@@ -7,6 +7,13 @@ import type { BoxFacts, Provider } from "./contract.ts";
 /** A sandbox as the hub lists it: its id, the name people see, and how it stands. */
 export type Box = { readonly id: string; readonly name: string; readonly facts: BoxFacts };
 
+/** A sandbox in the account's list: where it is, whether a delete can be undone, and the workspace it is a template of. */
+export type HubBox = Box & {
+	readonly provider: Provider;
+	readonly recoverable: boolean;
+	readonly template: string;
+};
+
 /** One of the account's connected computers, as the hub lists it. */
 export type HubMachine = {
 	readonly id: string;
@@ -96,6 +103,8 @@ export type Hub = {
 	): Promise<Box>;
 	/** `undefined`: the hub has no such sandbox. Never wakes it. */
 	get(box: string, context: Context): Promise<Box | undefined>;
+	/** Every sandbox of the account, on Hatchway and on Railway, whoever made it. Never wakes one. */
+	boxes(context: Context): Promise<readonly HubBox[]>;
 	nap(box: string, context: Context): Promise<void>;
 	wake(box: string, context: Context): Promise<void>;
 	/** Deletes it, into the trash where the hub can keep it; nothing happens for one gone. */

@@ -78,3 +78,7 @@ rules (what it trusts, what it strips) and its limits.
 ## Hatchway's models
 
 Your Hatchway account's models in the model picker: Global Settings, New here, Model provider, Hatchway. See `docs/gateway.md`.
+
+## Fleet
+
+The sidebar's **Fleet** lists every sandbox of the account and its connected computers. Running ones and those a session here works on come first, the rest are under **Napping and stopped**. The hub is asked every 20 seconds, only while a page shows the sidebar (`fleet.ts`, `fleet.tsx`).

@@ -52,8 +52,8 @@ import { sandboxesPlugin } from "./plugin.ts";
 
 /** How long the list is used before the gateway is asked again. */
 const REFRESH_MS = 5 * 60_000;
-/** How soon a list that couldn't be had is asked for again. */
-const RETRY_MS = 60_000;
+/** How often a provider in use looks whether the list is due; so also how soon one that couldn't be had is retried. */
+const FOLLOW_MS = 60_000;
 /** How long pi.dev's catalogs are used before they are asked for again. */
 const CATALOG_MS = 12 * 60 * 60_000;
 /** How long a computer's model stays listed after the computer went offline. */
@@ -73,6 +73,8 @@ export const GatewayOffered = sandboxesPlugin.local("gateway-offered", {
 		status: str<"signedIn" | "signInAgain">(),
 		definition: method(obj({ model: ModelId }), unknown()),
 		refresh: method(obj({})),
+		/** Refreshes a list that is due. A failure is told by `catalog` and `status`; the last list stays. */
+		follow: method(obj({})),
 	},
 });
 
@@ -162,19 +164,6 @@ export function serveGateway(
 			line = run.catch(() => {});
 			return run;
 		};
-		self.onLive(async (ctx) => {
-			for (;;) {
-				const wait = listed.value.at + REFRESH_MS - Date.now();
-				if (wait > 0 && wait <= REFRESH_MS) await sleep(wait, ctx);
-				try {
-					await refresh(ctx);
-				} catch {
-					// Told by `catalog` and `status`; the last list stays.
-					ctx.abortSignal?.throwIfAborted();
-					await sleep(RETRY_MS, ctx);
-				}
-			}
-		});
 		return {
 			rows: modelRows(
 				self,
@@ -204,6 +193,11 @@ export function serveGateway(
 				await refresh(ctx);
 				return null;
 			},
+			follow: async (_args, ctx) => {
+				const age = Date.now() - listed.value.at;
+				if (age < 0 || age >= REFRESH_MS) await refresh(ctx).catch(() => ctx.abortSignal?.throwIfAborted());
+				return null;
+			},
 		};
 	});
 
@@ -228,6 +222,13 @@ export function serveGateway(
 		implement: ({ thing, self }) => {
 			const offered = self.get(GatewayOffered, {});
 			const promptCache = PromptCacheValue.at(self, thing);
+			// Only while a session or a page holds the provider.
+			self.onLive(async (ctx) => {
+				for (;;) {
+					await offered.follow({}, ctx);
+					await sleep(FOLLOW_MS, ctx);
+				}
+			});
 			return {
 				info: self.derive(
 					[offered.status, offered.catalog],

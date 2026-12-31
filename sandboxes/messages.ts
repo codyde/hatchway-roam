@@ -28,8 +28,41 @@ export const messages = sandboxesPlugin.messages({
 		railNewOnRailway: "New session on Railway",
 		railWorkspaces: "Start from a workspace",
 		railStartFrom: (name: string) => `New session on a copy of ${name}`,
-		railComputers: "Your computers",
-		railStartOn: (name: string) => `New session on ${name}`,
+		fleetTitle: "Fleet",
+		fleetSandboxes: "Sandboxes",
+		fleetAsleep: "Napping and stopped",
+		fleetComputers: "Computers",
+		fleetWaiting: "Asking Hatchway",
+		fleetFailed: (why: string) => why,
+		fleetStale: "Hatchway can't be reached right now",
+		fleetEmpty: "No sandboxes",
+		fleetNoSession: "No session",
+		fleetElsewhere: "Not from Pi",
+		fleetTemplateShort: "Template",
+		fleetTemplateOf: (workspace: string) => `Template of ${workspace}`,
+		fleetTemplate: (workspace: string) =>
+			`This sandbox is the template of the workspace ${workspace}: new sandboxes are copies of it. Manage it at hatchway.run.`,
+		fleetGone: "That sandbox isn't there anymore.",
+		fleetMore: (name: string) => `More for ${name}`,
+		fleetOpenSession: "Open its session",
+		fleetSettings: "Settings",
+		fleetStart: "New session here",
+		fleetWake: "Wake",
+		fleetNap: "Nap",
+		fleetDelete: "Delete…",
+		fleetDeleteTitle: (name: string) => `Delete ${name}?`,
+		fleetDeleteText: (session: string, ours: boolean, recoverable: boolean) =>
+			[
+				session !== ""
+					? `The session ${session} works on it.`
+					: ours
+						? ""
+						: "It wasn't made from this Pi: Hatchway Desktop, the command line or an app you host may still use it.",
+				"Its files, its processes and everything installed in it go with it.",
+				recoverable ? "Hatchway keeps it in the trash for a while." : "This can't be undone.",
+			]
+				.filter((each) => each !== "")
+				.join(" "),
 		railSignedOut: "Not signed in to Hatchway",
 		newSession: "New session",
 		// The start screen of a session here.

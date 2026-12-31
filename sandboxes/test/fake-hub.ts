@@ -215,6 +215,8 @@ export type FakeHub = {
 	readonly names: { refuse: number };
 	/** The model gateway: its list, what a completion asked for, and the word it answers with (or a refusal). */
 	readonly gateway: FakeGateway;
+	/** Sandboxes that are a workspace's template, by name. */
+	readonly templates: Map<string, string>;
 	close(): Promise<void>;
 };
 
@@ -284,6 +286,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 	const children = new Set<() => void>();
 	/** How many exposure names to refuse as taken. */
 	const names = { refuse: 0 };
+	const templates = new Map<string, string>();
 	const gateway: FakeGateway = { models: [], asked: [], refusal: undefined, stopped: 0 };
 	const exposures = new Map<string, FakeExposure>();
 	const exposureKeys = new Map<string, { readonly hash: string; readonly status: number; readonly body: string }>();
@@ -344,6 +347,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		unavailable: false,
 		trash: true,
 		provider: box.provider,
+		workspace: templates.has(box.name) ? { name: templates.get(box.name), role: "template" } : null,
 	});
 
 	const sendJson = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -1099,6 +1103,10 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 			sendJson(res, 200, { machines: [...machines.values()].map(machineJson) });
 			return;
 		}
+		if (req.method === "GET" && url.pathname === "/api/boxes") {
+			sendJson(res, 200, [...boxes.values()].map(boxJson));
+			return;
+		}
 		if (req.method === "GET" && url.pathname === "/v1/models") {
 			sendJson(res, 200, { object: "list", data: gateway.models });
 			return;
@@ -1833,6 +1841,7 @@ export async function fakeHub(options: FakeHubOptions = {}): Promise<FakeHub> {
 		exposures,
 		names,
 		gateway,
+		templates,
 		railway,
 		machines,
 		addMachine,

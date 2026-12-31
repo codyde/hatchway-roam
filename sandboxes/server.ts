@@ -16,6 +16,7 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { serveCodeStore } from "./code-store.ts";
 import { NewRailwaySandbox, NewSandbox } from "./contract.ts";
 import { doorOf } from "./door.ts";
+import { serveFleet } from "./fleet.ts";
 import { type FetchCatalog, GATEWAY_DEFINITIONS, serveGateway } from "./gateway.ts";
 import { GatewayRelay } from "./gateway-relay.ts";
 import { type GitHub, github } from "./github.ts";
@@ -86,6 +87,7 @@ export default defineFacet((host, self) => {
 	serveSandbox(host);
 	serveConnectedMachine(host);
 	serveSessionSandbox(host);
+	serveFleet(host, hub);
 	servePreviews(host, { hub, door });
 	const relay = new GatewayRelay(() => hub.login());
 	const fetchCatalog = (globalThis as { [FAKE_CATALOG]?: FetchCatalog })[FAKE_CATALOG];

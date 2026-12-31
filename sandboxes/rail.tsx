@@ -1,5 +1,5 @@
 // The sidebar's Hatchway group: a new sandbox session one press away, the same on the person's own Railway account where
-// it is linked, the account's workspaces, each starting a session on a copy of it, and its connected computers. Each opens
+// it is linked, and the account's workspaces, each starting a session on a copy of it (its computers are in `fleet.tsx`). Each opens
 // a start screen (`drafts.tsx`): the session is made at its first message, and nobody's default changes. A Pi project's menu opens the dialog drawn here (`start-from.tsx`).
 
 import { bool, Pi, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -20,8 +20,6 @@ import {
 import type { CodingRailSection, RailAction } from "@earendil-works/pi-roam/v1/web/coding";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import {
-	ConnectedMachine,
-	type ConnectedMachineId,
 	NewRailwaySandbox,
 	type NewRailwaySandboxId,
 	NewSandbox,
@@ -31,7 +29,7 @@ import {
 	type WorkspaceThingId,
 } from "./contract.ts";
 import { draftRoute } from "./drafts.tsx";
-import { MachineIcon, SandboxIcon } from "./icon.tsx";
+import { SandboxIcon } from "./icon.tsx";
 import { messages } from "./messages.ts";
 import { NEW_RAILWAY_READ, NEW_SANDBOX_READ } from "./new-sandbox-settings.tsx";
 import { sandboxesPlugin } from "./plugin.ts";
@@ -45,7 +43,6 @@ const Open = plugin("hatchway-sandboxes").pageSlot<boolean>("rail", {
 });
 
 const WORKSPACE_ROW = ["repo", "phase", "ready", "error", "step"] as const;
-const COMPUTER_ROW = ["online"] as const;
 const PLACE = [] as const;
 const NOTHING = [] as const;
 
@@ -97,7 +94,6 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 	const [hatchway] = useKindNames(root, NewSandbox).keys();
 	const [railway] = useKindNames(root, NewRailwaySandbox).keys();
 	const workspaces = useKindNames(root, Workspace);
-	const computers = useKindNames(root, ConnectedMachine);
 	const sandbox = useThing(NewSandbox, root, hatchway as NewSandboxId | undefined, NEW_SANDBOX_READ);
 	const linked = useThing(NewRailwaySandbox, root, railway as NewRailwaySandboxId | undefined, NEW_RAILWAY_READ);
 	const starts = useHeld(Starts, {}, NOTHING);
@@ -170,17 +166,6 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 					{byName(workspaces).map(([id, name]) => (
 						<WorkspaceRow
 							id={id as WorkspaceThingId}
-							key={id}
-							may={usable}
-							name={name}
-							onStart={() => start(id)}
-							place={root}
-						/>
-					))}
-					{computers.size === 0 ? null : <p className={styles.note}>{t("railComputers")}</p>}
-					{byName(computers).map(([id, name]) => (
-						<ComputerRow
-							id={id as ConnectedMachineId}
 							key={id}
 							may={usable}
 							name={name}
@@ -270,43 +255,6 @@ function WorkspaceRow({
 			</span>
 			<span className={styles.name}>{name}</span>
 			<span className={styles.end}>{why !== "" ? why : repo.split("/")[1] === name ? "" : repo.split("/")[1]}</span>
-		</button>
-	);
-}
-
-/** One connected computer: a press starts a session on it, in a new folder. One that is offline says so. */
-function ComputerRow({
-	place,
-	id,
-	name,
-	may,
-	onStart,
-}: {
-	readonly place: WorkspaceId;
-	readonly id: ConnectedMachineId;
-	readonly name: string;
-	readonly may: boolean;
-	readonly onStart: () => void;
-}) {
-	const { t } = useMessages(messages);
-	const hold = useThing(ConnectedMachine, place, id, COMPUTER_ROW);
-	if (hold.kind !== "ready") return null;
-	const { online } = hold.held.data;
-	return (
-		<button
-			className={styles.row}
-			data-hatchway-computer={name}
-			disabled={!may || !online}
-			onClick={onStart}
-			style={depth(1)}
-			title={online ? t("railStartOn", name) : t("machineOffline")}
-			type="button"
-		>
-			<span className={styles.lead}>
-				<MachineIcon size={16} />
-			</span>
-			<span className={styles.name}>{name}</span>
-			<span className={styles.end}>{online ? "" : t("machineOffline")}</span>
 		</button>
 	);
 }

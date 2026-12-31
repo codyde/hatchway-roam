@@ -17,6 +17,7 @@ import {
 } from "./contract.ts";
 import { PreviewPane } from "./contract.web.ts";
 import { DraftView, draftRoute } from "./drafts.tsx";
+import { FLEET_SECTION } from "./fleet.tsx";
 import { SandboxFramePart } from "./frame.tsx";
 import { PreviewOpener, PreviewPaneView } from "./preview-pane.tsx";
 import { MakePublicRequest } from "./public-request.ts";
@@ -90,7 +91,7 @@ export default defineFacet((_host, self) => {
 		status: { component: GatewayStatus, read: GATEWAY_STATUS_READ },
 		settings: { component: GatewaySettings, read: GATEWAY_READ },
 	});
-	self.contribute(CodingRailSections, [HATCHWAY_SECTION]);
+	self.contribute(CodingRailSections, [HATCHWAY_SECTION, FLEET_SECTION]);
 	self.contribute(CodingRailActions, [START_FROM]);
 	composerPart(self, { slot: "below", part: sandboxesPlugin.id("sandbox-frame"), component: SandboxFramePart });
 	self.contribute(SessionParts, [

@@ -12,6 +12,7 @@ import type {
 	Exposure,
 	ExposureVisibility,
 	Hub,
+	HubBox,
 	HubMachine,
 	HubWorkspace,
 	HubWorkspaceState,
@@ -154,6 +155,27 @@ export function hubClient(options: HubClientOptions = {}): Hub {
 		async get(box, context) {
 			const login = loginOrThrow();
 			return getWith(login, box, context);
+		},
+
+		async boxes(context) {
+			const answer = await safe(
+				loginOrThrow(),
+				{ method: "GET", path: "/api/boxes", timeoutMs: GET_TIMEOUT_MS },
+				context,
+			);
+			if (!answer.ok) throw errorFrom(answer);
+			if (!Array.isArray(answer.json)) throw new HubError("unreachable", "Hatchway gave an unexpected answer.");
+			return answer.json
+				.filter((raw) => isRecord(raw) && textOf(raw.id) !== undefined)
+				.map((raw: Record<string, unknown>): HubBox => {
+					const workspace = isRecord(raw.workspace) ? raw.workspace : undefined;
+					return {
+						...parseBox(raw),
+						provider: raw.provider === "railway" ? "railway" : "hatchway",
+						recoverable: raw.trash === true,
+						template: workspace?.role === "template" ? (textOf(workspace.name) ?? "?") : "",
+					};
+				});
 		},
 
 		async nap(box, context) {

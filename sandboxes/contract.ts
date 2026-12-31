@@ -222,6 +222,44 @@ export const Starts = sandboxesPlugin.remote("starts", {
 	},
 });
 
+/** One sandbox of the account in Fleet. */
+export const FleetItem = obj({
+	box: str(),
+	name: str(),
+	facts: BoxFacts,
+	provider: Provider,
+	/** Whether a delete puts it in Hatchway's trash; else it is gone for good. */
+	recoverable: bool(),
+	/** The workspace whose template it is, or empty: its new sandboxes are copies of this one. */
+	template: str(),
+	/** Made from this plugin, here or in another Pi. */
+	ours: bool(),
+	/** Its Sandbox thing here, or empty. */
+	thing: str<SandboxId>(),
+	/** The session of this Pi that works on it. */
+	session: union([WorkspaceId, nul()]),
+	sessionName: str(),
+});
+export type FleetItem = Static<typeof FleetItem>;
+
+/** How the last ask for the list went. */
+export const FleetState = oneOf("waiting", "ok", "signed-out", "failed");
+export type FleetState = Static<typeof FleetState>;
+
+/** Every sandbox of the account, for Pi's owners only. */
+export const Fleet = sandboxesPlugin.remote("fleet", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { items: arr(FleetItem), asked: FleetState },
+	methods: {
+		nap: method(obj({ box: str() }), nul()),
+		wake: method(obj({ box: str() }), nul()),
+		remove: method(obj({ box: str() }), nul()),
+	},
+});
+
 /**
  * The models of the account's Hatchway gateway, as a model provider: the managed ones, those of the account's ChatGPT
  * plan, and those its own computers run. Added by this Pi's owner where they should serve; every session below may
