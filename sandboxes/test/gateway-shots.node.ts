@@ -11,6 +11,7 @@ import { ids, openPage, owner, targetPath, thingsStore } from "@earendil-works/p
 import { HatchwayModels } from "../contract.ts";
 import { fakeHub } from "./fake-hub.ts";
 import { ROOT } from "./support.ts";
+import { THEME } from "./theme.node.ts";
 
 const OUT = resolve(fileURLToPath(new URL("../../.shots/gateway", import.meta.url)));
 const FAKE_CATALOG = Symbol.for("hatchway-roam.fake-catalog");
@@ -34,7 +35,7 @@ export async function captureGatewayShots(): Promise<{ failures: string[] }> {
 		] as const) {
 			const page = await openPage(
 				{
-					plugins: [ROOT, resolve(ROOT, "../look")],
+					plugins: [ROOT, ...THEME],
 					as: owner,
 					viewport: { width, height, phone },
 					colorScheme: scheme,

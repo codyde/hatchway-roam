@@ -1,6 +1,6 @@
 // Screenshots of the workspaces parts for review, into .shots/ws: the sidebar's Hatchway group with its
 // workspaces open, the framed field of a session on one, and a workspace's Settings, in dark and light at
-// 1440x900 (desktop) and 390x844 (phone), with the ../look plugin loaded and its stillwater look applied. Checks the
+// 1440x900 (desktop) and 390x844 (phone), with the hatchway-theme plugin (where checked out beside this repository) loaded and its stillwater look applied. Checks the
 // layout numerically as it goes (frame tab and Settings rows stay in the viewport and apart) and writes
 // layout.json beside the pictures.
 
@@ -12,9 +12,9 @@ import { openPage, owner, targetPath, thingsStore } from "@earendil-works/pi-roa
 import { Workspace } from "../contract.ts";
 import { fakeHub } from "./fake-hub.ts";
 import { ROOT } from "./support.ts";
+import { THEME } from "./theme.node.ts";
 
 const HERE = fileURLToPath(new URL("../", import.meta.url));
-const LOOK_ROOT = resolve(HERE, "../look");
 const OUT = resolve(HERE, "../.shots/ws");
 
 type Rect = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
@@ -119,7 +119,7 @@ export async function captureWorkspaceShots(): Promise<{ shots: string[]; failur
 			process.env.HATCHWAY_ROAM_CONFIG = fake.config;
 			const page = await openPage(
 				{
-					plugins: [ROOT, LOOK_ROOT],
+					plugins: [ROOT, ...THEME],
 					as: owner,
 					viewport: { width: size.width, height: size.height, phone: size.phone },
 					colorScheme: scheme,

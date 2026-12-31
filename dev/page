@@ -3,4 +3,4 @@
 # package.json: any change there has Pi ask for a new install of the plugin.
 cd "$(dirname "$0")/.." || exit 1
 exec dev/limit "${1:-120}" node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register \
-	--test --test-timeout=60000 --test-force-exit --test-concurrency=3 "look/test/*.test.tsx" "sandboxes/test/*.test.tsx"
+	--test --test-timeout=60000 --test-force-exit --test-concurrency=3 "sandboxes/test/*.test.tsx"

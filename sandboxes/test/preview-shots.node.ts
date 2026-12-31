@@ -17,9 +17,9 @@ import { openPage, owner, targetPath, thingsStore } from "@earendil-works/pi-roa
 import { NewSandbox, Sandbox } from "../contract.ts";
 import { SandboxService } from "../own.ts";
 import { fakeHub } from "./fake-hub.ts";
+import { THEME } from "./theme.node.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const LOOK = resolve(ROOT, "../look");
 
 type Scheme = "light" | "dark";
 type Viewport = { readonly width: number; readonly height: number; readonly phone: boolean };
@@ -104,7 +104,7 @@ async function shootOne(
 	const records: unknown[] = [];
 	const page = await openPage(
 		{
-			plugins: [ROOT, LOOK],
+			plugins: [ROOT, ...THEME],
 			as: owner,
 			viewport: { width: viewport.width, height: viewport.height, phone: viewport.phone },
 			colorScheme: scheme,

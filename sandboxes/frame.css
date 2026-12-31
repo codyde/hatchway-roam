@@ -7,7 +7,7 @@
  * shadows), the corner marks on a pseudo-element 6px outside its edges, and the tab, a child placed inside the field,
  * rises 8px into the gap above it only: clear of the prompt's first line (which starts 12px below the field's top
  * edge) and of notices and the presence chip (8px above the field). Colours only from Pi's information tokens, so it
- * reads in Pi Roam's own look and in every Hatchway Look theme.
+ * reads in Pi Roam's own look and in every Hatchway Theme palette.
  */
 
 /* The field: the page's face, so the words stand on a clean ground; the tint inside, the tinted border, a soft glow outside, and a faint light along its inside edge. */

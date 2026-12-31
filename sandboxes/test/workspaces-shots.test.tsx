@@ -1,5 +1,5 @@
 // Screenshots of the workspaces parts when HATCHWAY_WS_SHOTS is set (or always into .shots/ws): the node side opens
-// real Pi Roam pages with this plugin and ../look loaded and checks the layout numerically.
+// real Pi Roam pages with this plugin and hatchway-theme loaded and checks the layout numerically.
 import "@earendil-works/pi-roam/v1/testing/component";
 import { it } from "node:test";
 import { captureWorkspaceShots } from "./workspaces-shots.node.ts";
