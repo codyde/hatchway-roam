@@ -2,7 +2,7 @@
 // it is linked, the account's workspaces, each starting a session on a copy of it, and its connected computers. Each opens
 // a start screen (`drafts.tsx`): the session is made at its first message, and nobody's default changes. A Pi project's menu opens the dialog drawn here (`start-from.tsx`).
 
-import { bool, type KindName, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { bool, Pi, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
@@ -51,9 +51,14 @@ const NOTHING = [] as const;
 
 const depth = (of: number): CSSProperties => ({ "--depth": of }) as CSSProperties;
 
-/** Whether this person may start from a project (an owner), and the project whose dialog is open. */
-type Asked = { readonly may: boolean; readonly project: WorkspaceId | undefined };
-let asked: Asked = { may: false, project: undefined };
+/** Whether this person may start from a project (an owner), the project whose dialog is open, and an empty start. */
+type Asked = {
+	readonly may: boolean;
+	readonly project: WorkspaceId | undefined;
+	/** Opens the start screen of an empty sandbox's session; none where this person can start none. */
+	readonly start: (() => void) | undefined;
+};
+let asked: Asked = { may: false, project: undefined, start: undefined };
 const listeners = new Set<() => void>();
 const ask = (change: Partial<Asked>): void => {
 	asked = { ...asked, ...change };
@@ -68,14 +73,19 @@ const useAsked = (): Asked =>
 		() => asked,
 	);
 
-/** On a Pi project's row: a session on Hatchway with that project's code. */
+/** A session on Hatchway: with a Pi project's code on its row, with nothing at Global. */
 export const START_FROM: RailAction = {
 	id: sandboxesPlugin.id("start-from"),
 	title: messages.message("startFrom"),
 	order: 21,
 	icon: () => <SandboxIcon size={20} />,
-	appliesTo: (row) => asked.may && row.kind === "workspace" && row.workspaceKind === (Project.name as KindName),
-	run: async (row) => ask({ project: row.workspace }),
+	appliesTo: (row) =>
+		row.kind === "workspace" &&
+		(row.workspaceKind === Pi.name ? asked.start !== undefined : asked.may && row.workspaceKind === Project.name),
+	run: async (row) => {
+		if (row.kind === "workspace" && row.workspaceKind === Pi.name) asked.start?.();
+		else ask({ project: row.workspace });
+	},
 };
 
 function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
@@ -99,6 +109,16 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 		ask({ may });
 		return () => ask({ may: false, project: undefined });
 	}, [may]);
+	const usable = typeof account === "string" && make?.makeWorkspace !== undefined;
+	const { open: openAt } = links;
+	useEffect(() => {
+		if (!usable || hatchway === undefined) return;
+		const piece = draftRoute.format({ place: root, machine: hatchway as MachineId, code: false });
+		ask({
+			start: () => openAt({ kind: "thing", workspace: root, thing: hatchway as ThingId }, { kind: "piece", piece }),
+		});
+		return () => ask({ start: undefined });
+	}, [usable, hatchway, root, openAt]);
 	// The rail lists the Hatchway machine among Global's things, for its start screen; this group is its row. A sheet of
 	// the script's own: the page's policy takes no inline style.
 	useLayoutEffect(() => {
@@ -121,7 +141,6 @@ function HatchwaySection({ root }: { readonly root: WorkspaceId }) {
 			{ kind: "piece", piece: draftRoute.format(draft) },
 		);
 	};
-	const usable = account !== null && make?.makeWorkspace !== undefined;
 	return (
 		<nav aria-label={t("railTitle")} data-hatchway-rail={open ? "open" : "folded"}>
 			<button aria-expanded={open} className={styles.row} onClick={() => setOpen(!open)} type="button">

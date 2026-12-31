@@ -11,7 +11,7 @@ and terminals run there.
   hatchway.run: the same, made there and still managed by Hatchway.
 - **Start from a workspace**: a copy of one of your workspaces.
 - **Your computers**: one connected at Hatchway (`hatchway add`), in a new folder there.
-- **New session on Hatchway**, in a Pi project's menu: that project's code. The dialog says which repository and branch
+- **New session on Hatchway**, in a Pi project's menu in the sidebar: that project's code. The dialog says which repository and branch
   come along and what stays on this computer (changed files, unpushed commits, a branch GitHub doesn't have).
 
 Pi's own location page lists all of them too, with every other machine this Pi knows: **Change location…** in the command

@@ -47,6 +47,8 @@ async function applyLook(page: Page, scheme: Scheme): Promise<void> {
 async function settle(page: Page): Promise<void> {
 	await page.browser.evaluate(`(async () => {
 		await document.fonts.ready;
+		// Its entry over: the frame moves while it appears.
+		await Promise.all(document.getAnimations().filter((each) => each.effect.getTiming().iterations !== Infinity).map((each) => each.finished.catch(() => {})));
 		await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))));
 		return true;
 	})()`);
@@ -72,7 +74,8 @@ function measure(page: Page): Promise<Geometry> {
 				tab: tab === null ? null : rect(tab),
 				label: tab?.querySelector("[data-hatchway-sandbox-tab-label]")?.textContent ?? null,
 				controls: [...field.querySelectorAll("button")].map((button) => rect(button)),
-				message: message === null ? null : rect(message),
+				// Its words: they start inside its padding, where the tab may reach.
+				message: message === null ? null : { ...rect(message), top: rect(message).top + parseFloat(getComputedStyle(message).paddingTop) },
 			};
 		}
 		const settings = document.querySelector("[data-workspace-settings]");
